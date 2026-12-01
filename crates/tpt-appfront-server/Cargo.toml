@@ -28,4 +28,4 @@ tracing = "0.1"
 
 [dev-dependencies]
 # Tests only call plain-HTTP 127.0.0.1, so TLS (and with it `ring`) stays out of the tree.
-ureq = { version = "2", default-features = false }
+ureq = { version = "3", default-features = false }
