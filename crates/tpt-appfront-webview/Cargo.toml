@@ -26,7 +26,7 @@ fs4 = "0.9"
 # there. `tpt-window` is pre-release and not on crates.io; pinned to master as of 2026-11-27.
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 tpt-window = { git = "https://github.com/tpt-solutions/tpt-window", rev = "fd227cc6fd77858079636f5c90ca9d2018d4367a" }
-wry = "0.57"
+wry = "0.58"
 
 # Linux loads GTK3 and WebKitGTK at runtime (docs/linux-webview-backend.md).
 [target.'cfg(target_os = "linux")'.dependencies]
