@@ -69,7 +69,7 @@ impl ServerGuard {
         for _ in 0..200 {
             match ureq::get(&url).call() {
                 // Any HTTP answer, even an error status, means the server is serving.
-                Ok(_) | Err(ureq::Error::Status(..)) => break,
+                Ok(_) | Err(ureq::Error::StatusCode(_)) => break,
                 Err(_) => thread::sleep(Duration::from_millis(25)),
             }
         }
@@ -101,8 +101,8 @@ fn googlebot_gets_semantic_html() {
     let guard = ServerGuard::start(test_ui());
     let url = guard.url("/");
 
-    let resp = ureq::get(&url)
-        .set(
+    let mut resp = ureq::get(&url)
+        .header(
             "User-Agent",
             "Googlebot/2.1 (+http://www.google.com/bot.html)",
         )
@@ -110,7 +110,7 @@ fn googlebot_gets_semantic_html() {
         .unwrap();
 
     assert_eq!(resp.status(), 200);
-    let body = resp.into_string().unwrap();
+    let body = resp.body_mut().read_to_string().unwrap();
     assert!(body.contains("<!DOCTYPE html>"), "should return full HTML");
     assert!(
         body.contains("<h1 class=\"title\">Hello</h1>"),
@@ -123,8 +123,8 @@ fn normal_browser_gets_wasm_shell() {
     let guard = ServerGuard::start(test_ui());
     let url = guard.url("/");
 
-    let resp = ureq::get(&url)
-        .set(
+    let mut resp = ureq::get(&url)
+        .header(
             "User-Agent",
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0",
         )
@@ -132,7 +132,7 @@ fn normal_browser_gets_wasm_shell() {
         .unwrap();
 
     assert_eq!(resp.status(), 200);
-    let body = resp.into_string().unwrap();
+    let body = resp.body_mut().read_to_string().unwrap();
     assert!(
         body.contains("import init from '/app.wasm'"),
         "should contain WASM loader"
@@ -148,13 +148,13 @@ fn ai_agent_gets_json() {
     let guard = ServerGuard::start(test_ui());
     let url = guard.url("/");
 
-    let resp = ureq::get(&url)
-        .set("User-Agent", "GPTBot/1.0")
+    let mut resp = ureq::get(&url)
+        .header("User-Agent", "GPTBot/1.0")
         .call()
         .unwrap();
 
     assert_eq!(resp.status(), 200);
-    let body = resp.into_string().unwrap();
+    let body = resp.body_mut().read_to_string().unwrap();
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert!(
         json.get("jsonld").is_some(),
@@ -172,13 +172,13 @@ fn client_query_param_overrides_ua() {
     let url = guard.url("/?client=crawler");
 
     // Send with a normal browser UA but ?client=crawler override
-    let resp = ureq::get(&url)
-        .set("User-Agent", "Mozilla/5.0 Chrome/120")
+    let mut resp = ureq::get(&url)
+        .header("User-Agent", "Mozilla/5.0 Chrome/120")
         .call()
         .unwrap();
 
     assert_eq!(resp.status(), 200);
-    let body = resp.into_string().unwrap();
+    let body = resp.body_mut().read_to_string().unwrap();
     assert!(
         body.contains("<h1"),
         "crawler override should return HTML even with browser UA"
@@ -197,25 +197,25 @@ fn command_round_trip_over_real_socket() {
     let guard = ServerGuard::start_router(router);
     let url = guard.url("/command");
 
-    let ok = ureq::post(&url)
-        .set("Content-Type", "application/json")
-        .send_string(r#"{"action":"greet"}"#)
+    let mut ok = ureq::post(&url)
+        .header("Content-Type", "application/json")
+        .send(r#"{"action":"greet"}"#)
         .unwrap();
     assert_eq!(ok.status(), 200);
-    assert!(ok.into_string().unwrap().contains("ran greet"));
+    assert!(ok.body_mut().read_to_string().unwrap().contains("ran greet"));
 
-    let wrong_type = ureq::post(&url).send_string(r#"{"action":"greet"}"#);
+    let wrong_type = ureq::post(&url).send(r#"{"action":"greet"}"#);
     match wrong_type {
-        Err(ureq::Error::Status(code, _)) => assert_eq!(code, 415),
-        other => panic!("expected 415, got {other:?}"),
+        Err(ureq::Error::StatusCode(code)) => assert_eq!(code, 415),
+        other => panic!("expected 415, got {:?}", other.map(|r| r.status())),
     }
 
     let oversized = format!(r#"{{"action":"{}"}}"#, "a".repeat(20 * 1024));
     let too_big = ureq::post(&url)
-        .set("Content-Type", "application/json")
-        .send_string(&oversized);
+        .header("Content-Type", "application/json")
+        .send(oversized.as_str());
     match too_big {
-        Err(ureq::Error::Status(code, _)) => assert_eq!(code, 413),
-        other => panic!("expected 413, got {other:?}"),
+        Err(ureq::Error::StatusCode(code)) => assert_eq!(code, 413),
+        other => panic!("expected 413, got {:?}", other.map(|r| r.status())),
     }
 }
