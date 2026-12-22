@@ -134,9 +134,19 @@ fn expand(input: ItemFn, memo: bool) -> syn::Result<proc_macro2::TokenStream> {
     let ItemFn {
         attrs,
         vis,
+        modifiers,
         sig,
         block,
     } = input;
+
+    // `default fn` (unstable specialization) is not valid on a free function, and the expansion
+    // does not reproduce it, so refuse it rather than drop it silently.
+    if let Some(default) = &modifiers.defaultness {
+        return Err(syn::Error::new(
+            default.span(),
+            "#[component] does not support `default fn`",
+        ));
+    }
 
     if !returns_ui_tree(&sig.output) {
         return Err(syn::Error::new(
