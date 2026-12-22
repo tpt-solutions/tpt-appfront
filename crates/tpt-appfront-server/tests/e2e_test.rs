@@ -202,7 +202,11 @@ fn command_round_trip_over_real_socket() {
         .send(r#"{"action":"greet"}"#)
         .unwrap();
     assert_eq!(ok.status(), 200);
-    assert!(ok.body_mut().read_to_string().unwrap().contains("ran greet"));
+    assert!(ok
+        .body_mut()
+        .read_to_string()
+        .unwrap()
+        .contains("ran greet"));
 
     let wrong_type = ureq::post(&url).send(r#"{"action":"greet"}"#);
     match wrong_type {
