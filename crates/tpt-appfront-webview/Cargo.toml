@@ -23,9 +23,9 @@ fs4 = "0.9"
 
 # `tpt-window` (window and event loop) + `wry` (webview) host the webview on Windows and
 # macOS. Linux uses its own backend (docs/linux-webview-backend.md), so these are not built
-# there. `tpt-window` is pre-release and not on crates.io; pinned to master as of 2026-11-27.
+# there. `tpt-window` is pre-release and not on crates.io; pinned to master as of 2026-12-23.
 [target.'cfg(not(target_os = "linux"))'.dependencies]
-tpt-window = { git = "https://github.com/tpt-solutions/tpt-window", rev = "fd227cc6fd77858079636f5c90ca9d2018d4367a" }
+tpt-window = { git = "https://github.com/tpt-solutions/tpt-window", rev = "c298fe141f7113dffe6c5bffefafd62d5f78abf0" }
 wry = "0.57"
 
 # Linux loads GTK3 and WebKitGTK at runtime (docs/linux-webview-backend.md).
