@@ -40,7 +40,7 @@ objc2-app-kit = { version = "0.3", features = ["NSPasteboard"] }
 objc2-foundation = "0.3"
 
 [target.'cfg(windows)'.dependencies]
-winreg = "0.52"
+winreg = "0.56"
 windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
