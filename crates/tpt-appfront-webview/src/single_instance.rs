@@ -10,7 +10,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use fs4::fs_std::FileExt;
+use fs4::FileExt;
 
 /// Resolves the lock directory, derived from the app identifier so two
 /// different apps don't collide.
@@ -60,7 +60,7 @@ pub fn ensure_single_instance(app_id: &str) -> Result<InstanceCheck> {
         .open(&lock_path)
         .context("open single-instance lock file")?;
 
-    match file.try_lock_exclusive() {
+    match FileExt::try_lock(&file) {
         Ok(()) => Ok(InstanceCheck::Primary(InstanceGuard {
             _file: file,
             _path: lock_path,
