@@ -19,7 +19,7 @@ dirs = "7"
 notify-rust = "4"
 rfd = { version = "0.16", default-features = false, features = ["xdg-portal", "tokio"] }
 keyring = "4"
-fs4 = "0.9"
+fs4 = "1.1"
 
 # `tpt-window` (window and event loop) + `wry` (webview) host the webview on Windows and
 # macOS. Linux uses its own backend (docs/linux-webview-backend.md), so these are not built
