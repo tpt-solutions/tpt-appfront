@@ -234,11 +234,7 @@ pub fn manifest_link() -> String {
 /// register that `sync` tag so queued offline actions replay on reconnect.
 pub fn registration_script(cfg: &PwaConfig, nonce: &str) -> String {
     let sync_register = match &cfg.background_sync_tag {
-        Some(tag) => format!(
-            r#"
-  .then((reg) => reg.sync.register({tag:?}).catch(() => {{}}))"#,
-            tag = tag,
-        ),
+        Some(tag) => format!("\n        reg.sync.register({tag:?}).catch(() => {{}});"),
         None => String::new(),
     };
     format!(
@@ -246,7 +242,10 @@ pub fn registration_script(cfg: &PwaConfig, nonce: &str) -> String {
 if ('serviceWorker' in navigator) {{
   window.addEventListener('load', () => {{
     navigator.serviceWorker.register('/service-worker.js')
-      .then((reg) => {{ if (reg.sync) {{ reg.sync.getTags().catch(() => {{}}){sync_register}; }} }}))
+      .then((reg) => {{
+        if (reg.sync) {{{sync_register}
+        }}
+      }})
       .catch((e) => console.error('SW registration failed', e));
   }});
 }}
@@ -277,6 +276,74 @@ if ('serviceWorker' in navigator) {{
 </script>"#,
         nonce = nonce,
     )
+}
+
+#[cfg(test)]
+mod script_syntax_tests {
+    use super::*;
+
+    /// Checks that `(`/`)`, `{`/`}` and `[`/`]` balance outside string literals.
+    /// A cheap guard against the stray-bracket SyntaxError this suite was added for.
+    fn brackets_balance(src: &str) -> bool {
+        // Line comments are dropped first: they can hold apostrophes ("isn't") that
+        // would otherwise look like the start of a string literal.
+        let code: String = src
+            .lines()
+            .map(|line| line.split("//").next().unwrap_or(""))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut stack = Vec::new();
+        let mut quote: Option<char> = None;
+        let mut prev = '\0';
+        for ch in code.chars() {
+            match quote {
+                Some(q) => {
+                    if ch == q && prev != '\\' {
+                        quote = None;
+                    }
+                }
+                None => match ch {
+                    '\'' | '"' | '`' => quote = Some(ch),
+                    '(' => stack.push(')'),
+                    '{' => stack.push('}'),
+                    '[' => stack.push(']'),
+                    ')' | '}' | ']' => {
+                        if stack.pop() != Some(ch) {
+                            return false;
+                        }
+                    }
+                    _ => {}
+                },
+            }
+            prev = ch;
+        }
+        stack.is_empty() && quote.is_none()
+    }
+
+    #[test]
+    fn registration_script_is_balanced_with_and_without_sync_tag() {
+        let plain = PwaConfig::default();
+        assert!(brackets_balance(&registration_script(&plain, "n")));
+
+        let synced = PwaConfig {
+            background_sync_tag: Some("flush-queue".into()),
+            ..PwaConfig::default()
+        };
+        let out = registration_script(&synced, "n");
+        assert!(brackets_balance(&out), "unbalanced:\n{out}");
+        assert!(out.contains("reg.sync.register(\"flush-queue\")"));
+    }
+
+    #[test]
+    fn generated_service_worker_is_balanced() {
+        let cfg = PwaConfig {
+            push_vapid_public_key: Some("BFoo".into()),
+            background_sync_tag: Some("flush-queue".into()),
+            ..PwaConfig::default()
+        };
+        let out = service_worker(&cfg);
+        assert!(brackets_balance(&out), "unbalanced service worker");
+    }
 }
 
 #[cfg(test)]

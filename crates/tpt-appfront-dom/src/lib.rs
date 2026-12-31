@@ -528,9 +528,6 @@ where
                 Some(r) => r.render(&new_ui).is_err(),
                 None => true,
             };
-            web_sys::console::log_1(
-                &format!("DEBUG render_with: needs_remount={needs_remount}").into(),
-            );
             if needs_remount {
                 if let Some(old) = slot.take() {
                     old.unmount();

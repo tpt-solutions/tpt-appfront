@@ -291,6 +291,7 @@ fn render_node<Msg>(buf: &mut String, ui: &UITree<Msg>) {
                 MediaType::Audio => "audio",
                 MediaType::Video => "video",
             };
+            buf.push('<');
             buf.push_str(tag);
             attrs(buf, ui);
             attr(buf, "src", src);
@@ -462,6 +463,24 @@ fn esc_json_str(s: &str) -> String {
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod media_tag_tests {
+    use super::*;
+    use tpt_appfront_core::{ContainerBuilder, UITree};
+
+    type Msg = ();
+
+    #[test]
+    fn media_renders_as_a_real_element_not_text() {
+        let ui: UITree<Msg> = UITree::container(|c: &mut ContainerBuilder<Msg>| {
+            c.media("clip.mp4", "Clip", tpt_appfront_core::ui_tree::MediaType::Video);
+        });
+        let html = render(&ui);
+        assert!(html.starts_with("<div>"), "got: {html}");
+        assert!(html.contains("<video src=\"clip.mp4\" controls"), "got: {html}");
+    }
+}
 
 #[cfg(test)]
 mod tests {
