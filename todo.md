@@ -429,7 +429,7 @@ Source: 2026-12-31 platform review (plan: `C:\Users\phill\.claude\plans\review-p
 - [x] Core: `create_memo` no longer forms an `Rc` cycle; the memo's effect holds a `Weak` to its signal, so dropped memos are freed (`signal.rs` `create_memo`). Test: `dropped_memo_is_freed`
 - [x] Core: a nested effect or memo no longer clears `CURRENT_CLEANUP`; `RunScope` restores it on drop, including on panic (`signal.rs` `run_effect`). Test: `on_cleanup_after_a_nested_effect_still_registers`
 - [x] Core: an effect that writes a signal it reads no longer panics; its nested re-run is skipped while it runs (`running` flag, `signal.rs` `run_effect`). Test: `effect_that_writes_a_signal_it_reads_does_not_panic`
-- [ ] Core router: `Router` does not strip `?query`/`#hash` or percent-decode the path (`crates/tpt-appfront-core/src/router.rs`)
+- [x] Core router: `?query` and `#hash` are ignored and path segments are percent-decoded before matching (`crates/tpt-appfront-core/src/router.rs` `match_path`). Tests: `query_and_hash_do_not_affect_matching`, `params_are_percent_decoded`
 - [ ] DOM: duplicate list keys leave orphan DOM nodes (`reconcile_children`)
 - [ ] DOM (?): `position_child` indexes element children only, which misorders mixed text/element siblings; use `child_nodes` (`position_child`)
 - [ ] DOM: list items are bare children of `<ul>` with no `<li>`; invalid HTML, poor screen-reader output, and unlike SSR (`render_node` `NodeKind::List`)

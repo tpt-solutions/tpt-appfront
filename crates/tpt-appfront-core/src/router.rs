@@ -78,13 +78,15 @@ impl Route {
     }
 
     /// Attempts to match `path` (a `/`-prefixed path), returning the captured
-    /// params on success.
+    /// params on success. A `?query` or `#hash` is ignored, and each segment is
+    /// percent-decoded before it is compared or captured.
     pub fn match_path(&self, path: &str) -> Option<HashMap<String, String>> {
+        let path = path.split(['?', '#']).next().unwrap_or("");
         let trimmed = path.trim_matches('/');
-        let incoming: Vec<&str> = if trimmed.is_empty() {
+        let incoming: Vec<String> = if trimmed.is_empty() {
             Vec::new()
         } else {
-            trimmed.split('/').collect()
+            trimmed.split('/').map(percent_decode).collect()
         };
 
         // The root route (`/`) matches only the empty path.
@@ -108,12 +110,36 @@ impl Route {
                     }
                 }
                 Segment::Param(name) => {
-                    params.insert(name.clone(), (*raw).to_string());
+                    params.insert(name.clone(), raw.clone());
                 }
             }
         }
         Some(params)
     }
+}
+
+/// Decodes `%XX` escapes in one path segment. A `%` that is not followed by two hex digits is kept
+/// as is, and invalid UTF-8 is replaced. `+` is left alone, since it only means a space in query
+/// strings.
+fn percent_decode(segment: &str) -> String {
+    let bytes = segment.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3])
+                .ok()
+                .and_then(|h| u8::from_str_radix(h, 16).ok());
+            if let Some(byte) = hex {
+                out.push(byte);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// A route table mapping patterns to view-producing handlers.
@@ -313,6 +339,26 @@ mod tests {
         router.navigate("/b");
         assert_eq!(sig.get(), "/b");
         assert_ne!(before, sig.get());
+    }
+
+    #[test]
+    fn query_and_hash_do_not_affect_matching() {
+        let r = Route::parse("/about").unwrap();
+        assert!(r.match_path("/about?ref=nav").is_some());
+        assert!(r.match_path("/about#team").is_some());
+        assert!(r.match_path("/about/?x#y").is_some());
+    }
+
+    #[test]
+    fn params_are_percent_decoded() {
+        let r = Route::parse("/users/:name").unwrap();
+        let m = r.match_path("/users/a%20b").unwrap();
+        assert_eq!(m.get("name").map(String::as_str), Some("a b"));
+        let literal = Route::parse("/about").unwrap();
+        assert!(literal.match_path("/%61bout").is_some());
+        // A malformed escape is kept as written.
+        let m = r.match_path("/users/100%").unwrap();
+        assert_eq!(m.get("name").map(String::as_str), Some("100%"));
     }
 
     #[test]
