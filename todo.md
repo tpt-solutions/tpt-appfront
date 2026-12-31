@@ -394,3 +394,74 @@ Design: `docs/linux-webview-backend.md`. Load GTK3 and WebKitGTK at runtime (`li
 - [x] Drag-and-drop and devtools on Linux: not in scope. Documented as unavailable in `docs/troubleshooting.md` (the backend has no drag or devtools path, so nothing returns `Unsupported`). Follow-up task after stage 6
 - [x] Add `THIRD_PARTY_NOTICES` entry for any code copied from `tpt-shell` *(2026-11-28: nothing was copied from `tpt-shell`, so no entry is needed. The Linux backend was written against the C APIs, not copied)*
 - [x] Verify the other Linux-only deps (`arboard`, `rfd`, `keyring`, `notify-rust`, `global-hotkey`) pass the license rule on Linux. They have no GTK, but they are not yet checked against the banned list on the Linux target *(2026-11-28: `cargo deny check` (advisories, bans, licences, sources) passes for the merged graph)*
+
+## Phase 25 — Platform Review Follow-ups (0.2.1 fix release)
+Source: 2026-12-31 platform review (plan: `C:\Users\phill\.claude\plans\review-platform-for-bugs-synchronous-hoare-of-3a0fcee3-0860-47c1-b3f4-4f3242a85095.md`). Shipped 0.2.0 has these defects. Items marked (?) still need a failing test to confirm. Commit directly to `master`; do not push.
+
+### 25a — Broken features (Stage A)
+- [x] B1: PWA registration script had a stray `)` (SyntaxError, worker never registered); sync `.then` was inside the `if` block. Fixed, bracket-balance tests added (`crates/tpt-appfront-server/src/pwa.rs`). Commit `37ba713`
+- [x] B2: SSR `Media` printed `audio src=…` as text (missing `<`). Fixed with a render test (`crates/tpt-appfront-html/src/lib.rs`). Commit `37ba713`
+- [x] B7: removed per-render `DEBUG render_with` console log (`crates/tpt-appfront-dom/src/lib.rs`). Commit `37ba713`
+- [ ] Parity fixture tree covering every `NodeKind` plus an update step, run through HTML, TUI, DOM, canvas (reuse `tpt-appfront-test/src/parity.rs`). Build first so B3–B6 and B10–B11 have a failing test
+- [ ] B3: re-rendering a virtualized `DataGrid` appends all rows on top of the window and spacers; rebuild the window as the `List` branch does (`crates/tpt-appfront-dom/src/lib.rs` `reconcile_data_grid`/`reconcile_data_rows`)
+- [ ] B4: DOM reconcile does not patch changed `Link` href/text, `Image` src/alt, `Media` src, `Select`/`Radio` options, checkbox labels (`reconcile_node_inner`)
+- [ ] B5: `Textarea` updates use `set_text_content`; clearing after user input does nothing. Use `HtmlTextAreaElement::set_value`
+- [ ] B6: `mount_router` never stores its mounted record, so each navigation is a full remount and old closures are never released (`mount_router_with`, `reconcile_into_container`)
+- [ ] B8: default WASM shell emits `import init from '/app.wasm'`, which browsers reject. Use the JS glue path or read trunk's `dist/index.html` (`crates/tpt-appfront-server/src/router.rs`, `router/handlers.rs`)
+- [ ] B9: `ingest` emits `<Input, value=..>` / `, class=..` (commas, which `view!` rejects) and does not escape attribute values. Emit valid `view!` syntax and compile-test the output (`crates/tpt-appfront-cli/src/ingest.rs`)
+- [ ] B10: TUI renders `List` of containers as blank rows (breaks `settings_list`); focused buttons inside lists are invisible (`crates/tpt-appfront-tui/src/lib.rs` `render_node`)
+- [ ] B11: TUI typed text overrides the app's value forever; drop the draft when the tree value changes, as `Scene::visible_value` does (`crates/tpt-appfront-tui/src/lib.rs` `edit_focused`/`inputs`)
+- [ ] B12: TUI scrolled virtual lists show padding blanks; Ctrl+C is typed as `c`; terminal stays in raw mode after an error or panic (add a drop guard in `run_with`)
+
+### 25b — Security and correctness (Stage B)
+- [ ] Server: `/` varies by User-Agent but sends `Cache-Control: public` without `Vary: User-Agent`; a shared cache can serve bot JSON to people (`router/caching.rs`, `router/handlers.rs`)
+- [ ] Server: with `trust_forwarded_for`, the first `X-Forwarded-For` hop is client-controlled behind an appending proxy; use the rightmost hop or a configured hop count; key IPv6 on /64 (`rate_limit.rs`)
+- [ ] Server (?): no header-read timeout; add hyper timer and `header_read_timeout` (`router.rs` `serve_listener`)
+- [ ] Server: sync `on_command` runs on a Tokio worker, so the 10 s timeout cannot interrupt it; run it in `spawn_blocking`
+- [ ] PWA: service worker caches error responses cache-first, keeps assets forever under a fixed `cache_name`, and listens for `controllerchange` inside the worker, where it never fires (`pwa.rs` `service_worker`)
+- [ ] HTML/DOM: `href`/`src` accept `javascript:` URLs; allow only safe schemes in SSR and DOM
+- [ ] HTML: Portal `target` escaped with `esc_text` in an attribute; use `esc_attr` (`lib.rs` `render_node`)
+- [ ] HTML: `meta.attrs` (`aria-*`, `title`) dropped in SSR
+- [ ] HTML: `render_page` leaves JSON-LD empty, so crawlers get none (`render_page`)
+- [ ] Core: `create_memo` forms an `Rc` cycle (signal → effect → closure → signal); memos never free and keep recomputing. Hold a `Weak` (`signal.rs` `create_memo`)
+- [ ] Core: a nested effect or memo clears `CURRENT_CLEANUP`, so later `on_cleanup` calls in the outer effect are ignored; save and restore it (`signal.rs` `run_effect`)
+- [ ] Core: an effect that writes a signal it reads panics with `BorrowMutError` on its first run (`signal.rs` `run_effect`)
+- [ ] Core router: `Router` does not strip `?query`/`#hash` or percent-decode the path (`crates/tpt-appfront-core/src/router.rs`)
+- [ ] DOM: duplicate list keys leave orphan DOM nodes (`reconcile_children`)
+- [ ] DOM (?): `position_child` indexes element children only, which misorders mixed text/element siblings; use `child_nodes` (`position_child`)
+- [ ] DOM: list items are bare children of `<ul>` with no `<li>`; invalid HTML, poor screen-reader output, and unlike SSR (`render_node` `NodeKind::List`)
+- [ ] MCP: no `ping`; duplicate tool names from repeated actions; unknown tool names reach `on_command`; bad JSON gets no error reply (`crates/tpt-appfront-mcp/src/lib.rs`)
+- [ ] Webview: click script ignores `data-ai-params` (`lib.rs` `INIT_SCRIPT`); add a navigation handler that blocks non-`app://` navigation so the IPC bridge is not exposed to remote pages
+
+### 25c — Missing features (Stage C)
+- [ ] Canvas: mouse wheel ignored (`scene.rs`), so nothing scrolls; add a scroll container
+- [ ] Canvas: `on_paste` never fires; text fields have no caret or selection
+- [ ] Canvas: no screen-reader output (AccessKit was dropped)
+- [ ] Layout: first-class scroll container and row/gap/grow props, honoured by DOM, canvas and TUI
+- [ ] Server: per-path SSR driven by the core `RouteTable` (today one static tree); dynamic per-request UI
+- [ ] Server: static-file caching and compression; graceful shutdown
+- [ ] Routing: one route system. `agent::navigate_to` and `Router` are separate, so MCP `navigate` does not move an app's router
+- [ ] CSRF: ship a `post_command` client helper that sends `x-csrf-token`
+- [ ] Security design spike: capability-based access control (see 25f)
+
+### 25d — Speed (Stage D)
+- [ ] Server: serve `.wasm`/JS pre-compressed (br/gzip) with ETag and immutable caching; stream files instead of reading them whole (`app.rs` `static_file`)
+- [ ] Canvas: repaint only on input or signal change; cache text measurement
+- [ ] TUI: redraw only on input or signal change instead of every 100 ms (`run_with`)
+- [ ] DOM: per-row `String` keys and repeated DOM reads in reconcile (see the open item in 23g); extend `crates/tpt-appfront-dom/tests/bench.rs`
+
+### 25e — Usability, automation, innovation (Stage E)
+- [ ] Scaffold smoke CI: `init` every target and preset, plus `add`/`generate`/`ingest`, then `cargo check` (closes the open `add` item in 24c)
+- [ ] CI: run `just ci` as the local gate; fix `justfile` `msrv` (uses 1.85, workspace declares 1.92)
+- [ ] Release: `cargo semver-checks` before publish; tag-driven publish from a clean tree (0.2.0 was published with `--allow-dirty`)
+- [ ] `tpt-appfront dev --all`: web, desktop and TUI side by side with shared dev state
+- [ ] `tpt-appfront preview --as crawler|agent|social`: print what each client type receives
+- [ ] Replay `.tptrec` recordings through the MCP tools in CI
+- [ ] MCP `inputSchema` with real types and required fields
+- [ ] Docs drift: `todo.md` Phase 19/20 claims `CanvasApp::auto_optimize` (not present); Phase 23a claims canvas paste (not present); `CLAUDE.md` says macOS is unwritten but `platform/macos.rs` exists
+
+### 25f — Capability-based security (design spike)
+- [ ] Write a design doc (`docs/capabilities.md`) comparing the current model (server default-deny action allowlist + optional `auth_hook` + CSRF; webview `Acl` with per-action parameter grants) with signed, scoped, expiring capability tokens
+- [ ] Decide the first use case: agent/MCP callers (per-tool grants that differ by caller), or multi-tenant server routes
+- [ ] Reuse the webview `Acl`/`Capability` shape for the server and MCP instead of inventing a second model
+- [ ] Prototype behind a feature flag only after the design is accepted; no change to the default-deny posture
