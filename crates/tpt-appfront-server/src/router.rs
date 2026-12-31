@@ -39,7 +39,11 @@ pub struct SmartRouter<Msg> {
     /// The WASM shell HTML template. `{title}`, `{description}`, and
     /// `{wasm_path}` are replaced at serve time.
     pub wasm_shell_template: String,
-    /// Path (relative to the server root) at which the WASM binary is served.
+    /// Path (relative to the server root) of the `wasm-bindgen` JS glue
+    /// module (for example `/app.js`). The shell imports this module and
+    /// calls its default `init()`, which fetches the `.wasm` file that sits
+    /// next to it. Pointing this at the `.wasm` file itself does not work:
+    /// browsers cannot import a `.wasm` as a module.
     pub wasm_path: String,
     /// When `true`, human browsers receive a hydration-ready page: SSR HTML
     /// with `data-appfront-id` attributes, a serialised `HydrationPayload`,
@@ -137,7 +141,7 @@ impl<Msg> SmartRouterBuilder<Msg> {
             title: String::new(),
             description: String::new(),
             static_dir: PathBuf::from("dist"),
-            wasm_path: "/app.wasm".to_string(),
+            wasm_path: "/app.js".to_string(),
             enable_hydration: false,
             signals: HashMap::new(),
             command_handler: None,
@@ -482,7 +486,8 @@ mod tests {
         assert!(csp.contains("script-src 'self'"));
         let html = body_string(resp).await;
         assert!(html.contains("<title>Test App</title>"));
-        assert!(html.contains("import init from '/app.wasm'"));
+        assert!(html.contains("import init from '/app.js'"));
+        assert!(!html.contains("from '/app.wasm'"));
         assert!(!html.contains("data-appfront-id"));
     }
 
@@ -557,8 +562,9 @@ mod tests {
         assert!(html.contains("__APPFRONT_STATE__"));
         assert!(html.contains(r#""signals":{"count":42}"#));
 
-        // Should contain the WASM script
-        assert!(html.contains("import init from '/app.wasm'"));
+        // Should contain the WASM script, loaded through the JS glue module
+        assert!(html.contains("import init from '/app.js'"));
+        assert!(!html.contains("from '/app.wasm'"));
     }
 
     #[tokio::test]

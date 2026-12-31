@@ -17,7 +17,7 @@ let router = SmartRouterBuilder::new(home_ui())
     .title("Shop")
     .description("Handmade tea")
     .static_dir("dist")
-    .wasm_path("/app.wasm")
+    .wasm_path("/app.js")
     .allowed_actions(["add_to_cart"])
     .on_command(|cmd| handle_command(cmd))
     .build();
@@ -60,7 +60,7 @@ Any other path is served from `static_dir`.
 ## Options
 
 - `title` and `description` set the page metadata.
-- `static_dir` (default `dist`) and `wasm_path` (default `/app.wasm`) locate the browser build.
+- `static_dir` (default `dist`) and `wasm_path` (default `/app.js`) locate the browser build. `wasm_path` is the `wasm-bindgen` JS glue module; the `.wasm` file is loaded by that module, so it must sit beside it.
 - `enable_hydration(true)` serves the hydration page described in [Hydration and islands](hydration.md),
   with the state from `signals(...)`. Without it, a browser gets the plain WebAssembly shell.
 - `on_command` sets the handler for `POST /command`. Without it, the route answers `501`.

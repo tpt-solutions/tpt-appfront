@@ -87,7 +87,7 @@ async fn main() -> std::io::Result<()> {
     let router = SmartRouterBuilder::new(ui)
         .title("My App")
         .description("A demo app")
-        .wasm_path("/app.wasm")
+        .wasm_path("/app.js")
         .allowed_actions(["increment"])
         .on_command(|cmd: Command| match cmd.action.as_str() {
             "increment" => CommandResponse::ok("incremented"),

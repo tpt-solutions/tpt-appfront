@@ -307,11 +307,8 @@ mod script_syntax_tests {
                     '(' => stack.push(')'),
                     '{' => stack.push('}'),
                     '[' => stack.push(']'),
-                    ')' | '}' | ']' => {
-                        if stack.pop() != Some(ch) {
-                            return false;
-                        }
-                    }
+                    ')' | '}' | ']' if stack.pop() != Some(ch) => return false,
+                    ')' | '}' | ']' => {}
                     _ => {}
                 },
             }
