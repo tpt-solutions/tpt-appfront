@@ -270,9 +270,24 @@ fn inject_pwa<Msg>(mut page: String, state: &Arc<SmartRouter<Msg>>, nonce: &str)
     page
 }
 
+/// The page's schema.org JSON-LD as a `<script>` block for `<head>`, so crawlers get rich-snippet
+/// data along with the HTML.
+fn json_ld_script<Msg>(ui: &tpt_appfront_core::UITree<Msg>) -> String {
+    let json = tpt_appfront_ai_schema::to_json_ld(ui).to_string();
+    format!(
+        r#"<script type="application/ld+json">{}</script>"#,
+        tpt_appfront_html::esc_script_json(&json)
+    )
+}
+
 pub(crate) async fn crawler_html<Msg>(state: &Arc<SmartRouter<Msg>>, headers: &HeaderMap) -> Resp {
     caching::cached_html(&state.html_cache, headers, || {
-        tpt_appfront_html::render_page(&state.ui, &state.title, &state.description)
+        tpt_appfront_html::render_page_with_head(
+            &state.ui,
+            &state.title,
+            &state.description,
+            &json_ld_script(&state.ui),
+        )
     })
 }
 

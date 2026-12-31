@@ -576,6 +576,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn crawler_html_carries_json_ld_and_varies_by_user_agent() {
+        let state = std::sync::Arc::new(test_router());
+        let resp = crawler_html(&state, &HeaderMap::new()).await;
+        let vary = resp
+            .headers()
+            .get_all(http::header::VARY)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .collect::<Vec<_>>()
+            .join(",");
+        assert!(vary.to_ascii_lowercase().contains("user-agent"), "vary: {vary}");
+        let html = body_string(resp).await;
+        assert!(
+            html.contains(r#"<script type="application/ld+json">"#),
+            "crawler page should carry JSON-LD: {html}"
+        );
+        // The JSON-LD sits in <head>, before the body.
+        let ld = html.find("application/ld+json").unwrap();
+        assert!(ld < html.find("</head>").unwrap(), "{html}");
+    }
+
+    #[tokio::test]
     async fn ai_gets_json() {
         let state = std::sync::Arc::new(test_router());
         let body = body_string(ai_agent_json(&state, &HeaderMap::new()).await).await;

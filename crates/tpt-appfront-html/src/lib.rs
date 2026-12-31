@@ -16,6 +16,18 @@ pub fn render<Msg>(ui: &UITree<Msg>) -> String {
 
 /// Renders a full HTML5 page with OpenGraph tags.
 pub fn render_page<Msg>(ui: &UITree<Msg>, title: &str, description: &str) -> String {
+    render_page_with_head(ui, title, description, "")
+}
+
+/// Like [`render_page`], with `head_extra` placed at the end of `<head>`.
+/// `head_extra` is markup the caller has already built and escaped, for example
+/// a `<script type="application/ld+json">` block. It is not escaped here.
+pub fn render_page_with_head<Msg>(
+    ui: &UITree<Msg>,
+    title: &str,
+    description: &str,
+    head_extra: &str,
+) -> String {
     let body = render(ui);
     format!(
         r#"<!DOCTYPE html>
@@ -27,7 +39,7 @@ pub fn render_page<Msg>(ui: &UITree<Msg>, title: &str, description: &str) -> Str
 <meta property="og:title" content="{title}">
 <meta property="og:description" content="{desc}">
 <meta property="og:type" content="website">
-{json_ld}
+{head_extra}
 </head>
 <body>
 {body}
@@ -36,7 +48,7 @@ pub fn render_page<Msg>(ui: &UITree<Msg>, title: &str, description: &str) -> Str
 "#,
         title = esc_attr(title),
         desc = esc_attr(description),
-        json_ld = "",
+        head_extra = head_extra,
         body = body,
     )
 }
@@ -259,7 +271,7 @@ fn render_node<Msg>(buf: &mut String, ui: &UITree<Msg>) {
         NodeKind::Image { src, alt } => {
             buf.push_str("<img");
             attrs(buf, ui);
-            attr(buf, "src", src);
+            url_attr(buf, "src", src);
             attr(buf, "alt", alt);
             buf.push_str(" />");
         }
@@ -277,7 +289,7 @@ fn render_node<Msg>(buf: &mut String, ui: &UITree<Msg>) {
         NodeKind::Link { href, text } => {
             buf.push_str("<a");
             attrs(buf, ui);
-            attr(buf, "href", href);
+            url_attr(buf, "href", href);
             buf.push('>');
             buf.push_str(&esc_text(text));
             close_tag(buf, "a");
@@ -294,7 +306,7 @@ fn render_node<Msg>(buf: &mut String, ui: &UITree<Msg>) {
             buf.push('<');
             buf.push_str(tag);
             attrs(buf, ui);
-            attr(buf, "src", src);
+            url_attr(buf, "src", src);
             buf.push_str(" controls");
             if !alt.is_empty() {
                 attr(buf, "aria-label", alt);
@@ -307,7 +319,7 @@ fn render_node<Msg>(buf: &mut String, ui: &UITree<Msg>) {
             // find and relocate it; `UITree::collect_portals` is the
             // authoritative extraction path for SSR hosts.
             buf.push_str("<div data-portal-target=\"");
-            buf.push_str(&esc_text(target));
+            buf.push_str(&esc_attr(target));
             buf.push_str("\">");
             render_node(buf, content);
             buf.push_str("</div>");
@@ -340,7 +352,55 @@ fn control_id<Msg>(ui: &UITree<Msg>) -> Option<String> {
     ui.meta.data_appfront_id.map(|id| format!("af-{id}"))
 }
 
+/// Writes a URL-valued attribute only when the URL is safe (see [`is_safe_url`]). An unsafe URL
+/// is dropped rather than rewritten, so `href="javascript:..."` never reaches the page.
+fn url_attr(buf: &mut String, name: &str, value: &str) {
+    if is_safe_url(value) {
+        attr(buf, name, value);
+    }
+}
+
+/// Whether `url` may be used as an `href` or `src`. Relative URLs, fragments and the `http`,
+/// `https`, `mailto` and `tel` schemes are allowed. `javascript:`, `data:`, `vbscript:` and every
+/// other scheme are not. Browsers ignore ASCII whitespace and control characters inside a scheme
+/// (`java\tscript:` still runs), so those are removed before the check.
+pub fn is_safe_url(url: &str) -> bool {
+    let cleaned: String = url
+        .chars()
+        .filter(|c| !c.is_ascii_whitespace() && !c.is_ascii_control())
+        .collect();
+    match cleaned.find([':', '/', '?', '#']) {
+        Some(i) if cleaned.as_bytes()[i] == b':' => matches!(
+            cleaned[..i].to_ascii_lowercase().as_str(),
+            "http" | "https" | "mailto" | "tel"
+        ),
+        _ => true,
+    }
+}
+
+/// Attribute names a `meta.attrs` entry may use. Event-handler attributes (`on*`) are refused,
+/// and so is any name with characters that could end the attribute.
+fn is_safe_attr_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        && !name.to_ascii_lowercase().starts_with("on")
+}
+
 fn attrs<Msg>(buf: &mut String, ui: &UITree<Msg>) {
+    // Custom attributes (`aria-*`, `title`, ...) set through `meta.attrs`. Names and URL values
+    // are checked as above, so an app cannot inject an event handler or a `javascript:` link.
+    for (name, value) in &ui.meta.attrs {
+        if !is_safe_attr_name(name) {
+            continue;
+        }
+        if matches!(name.as_str(), "href" | "src" | "action" | "formaction") {
+            url_attr(buf, name, value);
+        } else {
+            attr(buf, name, value);
+        }
+    }
     if let Some(class) = &ui.meta.class {
         attr(buf, "class", class);
         // Tailwind-style utility layer: recognized utility classes (e.g.
@@ -373,7 +433,10 @@ fn attr(buf: &mut String, name: &str, value: &str) {
 }
 
 fn has_attrs<Msg>(ui: &UITree<Msg>) -> bool {
-    ui.meta.class.is_some() || ui.meta.data_appfront_id.is_some() || ui.meta.ai.action.is_some()
+    ui.meta.class.is_some()
+        || ui.meta.data_appfront_id.is_some()
+        || ui.meta.ai.action.is_some()
+        || !ui.meta.attrs.is_empty()
 }
 
 fn params_to_json(pairs: &[(String, String)]) -> String {
@@ -474,11 +537,18 @@ mod media_tag_tests {
     #[test]
     fn media_renders_as_a_real_element_not_text() {
         let ui: UITree<Msg> = UITree::container(|c: &mut ContainerBuilder<Msg>| {
-            c.media("clip.mp4", "Clip", tpt_appfront_core::ui_tree::MediaType::Video);
+            c.media(
+                "clip.mp4",
+                "Clip",
+                tpt_appfront_core::ui_tree::MediaType::Video,
+            );
         });
         let html = render(&ui);
         assert!(html.starts_with("<div>"), "got: {html}");
-        assert!(html.contains("<video src=\"clip.mp4\" controls"), "got: {html}");
+        assert!(
+            html.contains("<video src=\"clip.mp4\" controls"),
+            "got: {html}"
+        );
     }
 }
 
@@ -666,5 +736,131 @@ mod tests {
             "value cannot break out of style"
         );
         assert_eq!(html.matches("</style>").count(), 1);
+    }
+}
+
+#[cfg(test)]
+mod safety_tests {
+    use super::*;
+    use tpt_appfront_core::ContainerBuilder;
+
+    #[derive(Clone)]
+    #[allow(dead_code)]
+    enum Msg {
+        Noop,
+    }
+
+    fn one_link(href: &str) -> String {
+        let ui: UITree<Msg> = UITree::container(|c: &mut ContainerBuilder<Msg>| {
+            c.link(href, "go");
+        });
+        render(&ui)
+    }
+
+    #[test]
+    fn javascript_href_is_dropped_and_the_text_kept() {
+        let html = one_link("javascript:alert(1)");
+        assert!(!html.contains("javascript:"), "{html}");
+        assert!(html.contains(">go</a>"), "{html}");
+    }
+
+    #[test]
+    fn whitespace_obfuscated_schemes_are_dropped() {
+        assert!(!is_safe_url("java\tscript:alert(1)"));
+        assert!(!is_safe_url(" JaVaScRiPt:alert(1)"));
+        assert!(!is_safe_url("data:text/html,<script>"));
+        assert!(!is_safe_url("vbscript:msgbox"));
+    }
+
+    #[test]
+    fn ordinary_urls_are_kept() {
+        for url in [
+            "/about",
+            "#top",
+            "?q=1",
+            "page.html",
+            "https://example.com/x",
+            "mailto:a@b.c",
+            "tel:+1",
+        ] {
+            assert!(is_safe_url(url), "{url} should be allowed");
+            let html = one_link(url);
+            assert!(
+                html.contains(&format!("href=\"{}\"", esc_attr(url))),
+                "{html}"
+            );
+        }
+    }
+
+    #[test]
+    fn image_with_a_javascript_src_drops_the_src() {
+        let ui: UITree<Msg> = UITree::container(|c: &mut ContainerBuilder<Msg>| {
+            c.image("javascript:x", "logo");
+        });
+        let html = render(&ui);
+        assert!(!html.contains("javascript:"), "{html}");
+        assert!(html.contains("alt=\"logo\""), "{html}");
+    }
+
+    #[test]
+    fn portal_target_is_escaped_as_an_attribute() {
+        let ui: UITree<Msg> = UITree::container(|c: &mut ContainerBuilder<Msg>| {
+            c.portal(
+                "x\" onmouseover=\"alert(1)",
+                |p: &mut ContainerBuilder<Msg>| {
+                    p.text("hi");
+                },
+            );
+        });
+        let html = render(&ui);
+        assert!(!html.contains("\" onmouseover"), "{html}");
+        assert!(
+            html.contains("data-portal-target=\"x&quot; onmouseover"),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn meta_attrs_are_rendered() {
+        let ui: UITree<Msg> = UITree::container(|c: &mut ContainerBuilder<Msg>| {
+            c.button("Close")
+                .attr("title", "Dismiss")
+                .aria("label", "close dialog");
+        });
+        let html = render(&ui);
+        assert!(html.contains("title=\"Dismiss\""), "{html}");
+        assert!(html.contains("aria-label=\"close dialog\""), "{html}");
+    }
+
+    #[test]
+    fn event_handler_meta_attrs_are_refused() {
+        let ui: UITree<Msg> = UITree::container(|c: &mut ContainerBuilder<Msg>| {
+            c.button("Go")
+                .attr("onclick", "alert(1)")
+                .attr("data x", "y");
+        });
+        let html = render(&ui);
+        assert!(!html.contains("onclick"), "{html}");
+        assert!(!html.contains("data x"), "{html}");
+    }
+
+    #[test]
+    fn meta_attr_urls_are_checked() {
+        let ui: UITree<Msg> = UITree::container(|c: &mut ContainerBuilder<Msg>| {
+            c.button("Go").attr("formaction", "javascript:alert(1)");
+        });
+        let html = render(&ui);
+        assert!(!html.contains("javascript:"), "{html}");
+    }
+
+    #[test]
+    fn render_page_with_head_places_the_extra_markup_in_head() {
+        let ui: UITree<Msg> = UITree::container(|c: &mut ContainerBuilder<Msg>| {
+            c.text("hi");
+        });
+        let page = render_page_with_head(&ui, "T", "D", "<script id=\"x\"></script>");
+        let head_end = page.find("</head>").unwrap();
+        let script = page.find("<script id=\"x\">").unwrap();
+        assert!(script < head_end, "{page}");
     }
 }

@@ -417,15 +417,15 @@ Source: 2026-12-31 platform review (plan: `C:\Users\phill\.claude\plans\review-p
 - [ ] Follow-up (B12): the raw-mode restore guard and Ctrl+C handling are not yet exercised in a real terminal; check them under `counter-tui` on Windows and a Unix TTY
 
 ### 25b — Security and correctness (Stage B)
-- [ ] Server: `/` varies by User-Agent but sends `Cache-Control: public` without `Vary: User-Agent`; a shared cache can serve bot JSON to people (`router/caching.rs`, `router/handlers.rs`)
+- [x] Server: cached read routes now send `Vary: User-Agent` with their `Cache-Control: public`, so a shared cache cannot serve bot HTML to people (`router/caching.rs`). Test: `crawler_html_carries_json_ld_and_varies_by_user_agent`
 - [ ] Server: with `trust_forwarded_for`, the first `X-Forwarded-For` hop is client-controlled behind an appending proxy; use the rightmost hop or a configured hop count; key IPv6 on /64 (`rate_limit.rs`)
 - [ ] Server (?): no header-read timeout; add hyper timer and `header_read_timeout` (`router.rs` `serve_listener`)
 - [ ] Server: sync `on_command` runs on a Tokio worker, so the 10 s timeout cannot interrupt it; run it in `spawn_blocking`
 - [ ] PWA: service worker caches error responses cache-first, keeps assets forever under a fixed `cache_name`, and listens for `controllerchange` inside the worker, where it never fires (`pwa.rs` `service_worker`)
-- [ ] HTML/DOM: `href`/`src` accept `javascript:` URLs; allow only safe schemes in SSR and DOM
-- [ ] HTML: Portal `target` escaped with `esc_text` in an attribute; use `esc_attr` (`lib.rs` `render_node`)
-- [ ] HTML: `meta.attrs` (`aria-*`, `title`) dropped in SSR
-- [ ] HTML: `render_page` leaves JSON-LD empty, so crawlers get none (`render_page`)
+- [~] HTML: `href`/`src` drop unsafe schemes (`javascript:`, `data:`, `vbscript:`, whitespace-obfuscated forms) via `is_safe_url`. Tests in `safety_tests`. DOM side still open
+- [x] HTML: Portal `target` is escaped with `esc_attr`
+- [x] HTML: `meta.attrs` render in SSR; event-handler names and unsafe URL values are refused
+- [x] HTML: `render_page_with_head` takes extra head markup; the crawler route adds the page's JSON-LD (`router/handlers.rs` `crawler_html`)
 - [ ] Core: `create_memo` forms an `Rc` cycle (signal → effect → closure → signal); memos never free and keep recomputing. Hold a `Weak` (`signal.rs` `create_memo`)
 - [ ] Core: a nested effect or memo clears `CURRENT_CLEANUP`, so later `on_cleanup` calls in the outer effect are ignored; save and restore it (`signal.rs` `run_effect`)
 - [ ] Core: an effect that writes a signal it reads panics with `BorrowMutError` on its first run (`signal.rs` `run_effect`)

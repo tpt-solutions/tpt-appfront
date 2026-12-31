@@ -40,6 +40,9 @@ fn with_cache_headers(mut resp: Resp, etag: &str) -> Resp {
         header::CACHE_CONTROL,
         HeaderValue::from_static(CACHE_CONTROL_VALUE),
     );
+    // The same URL serves bots and people from one cache entry, so a shared cache must key on
+    // User-Agent. `append` keeps any `Vary` the CORS layer already set.
+    headers.append(header::VARY, HeaderValue::from_static("User-Agent"));
     resp
 }
 
