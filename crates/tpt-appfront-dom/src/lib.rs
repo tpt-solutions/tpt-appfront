@@ -869,11 +869,11 @@ where
                 }
                 NodeKind::Image { src, alt } => {
                     // Changed image source or alternative text is patched in place (B4).
-                    sync_attribute(el, "src", Some(src.as_str()));
+                    sync_attribute(el, "src", safe_url(src));
                     sync_attribute(el, "alt", Some(alt.as_str()));
                 }
                 NodeKind::Link { href, text } => {
-                    sync_attribute(el, "href", Some(href.as_str()));
+                    sync_attribute(el, "href", safe_url(href));
                     if el.text_content().as_deref() != Some(text) {
                         el.set_text_content(Some(text));
                     }
@@ -892,7 +892,7 @@ where
                             "media type changed; full replace required",
                         ));
                     }
-                    sync_attribute(el, "src", Some(src.as_str()));
+                    sync_attribute(el, "src", safe_url(src));
                     sync_attribute(el, "aria-label", (!alt.is_empty()).then_some(alt.as_str()));
                 }
                 NodeKind::Portal { content, .. } => {
@@ -957,15 +957,19 @@ where
     }
 
     // Pull mounted children into a reusable map keyed by their diff key.
-    let mut old_by_key: HashMap<String, MountedNode> = HashMap::new();
+    // A key can appear more than once (a duplicate is a bug in the app, but must not leak DOM).
+    // Each queue holds the old children for that key in order. A new child takes the front one.
+    // Whatever is left over is removed below, so no duplicate is orphaned.
+    let mut old_by_key: HashMap<String, std::collections::VecDeque<MountedNode>> = HashMap::new();
     for (m, key) in old_children.drain(..).zip(old_keys) {
-        old_by_key.insert(key, m);
+        old_by_key.entry(key).or_default().push_back(m);
     }
 
     let mut next: Vec<MountedNode> = Vec::with_capacity(new_children.len());
     for (i, new_child) in new_children.iter().enumerate() {
         let key = &new_keys[i];
-        if let Some(mut existing) = old_by_key.remove(key) {
+        let taken = old_by_key.get_mut(key).and_then(|queue| queue.pop_front());
+        if let Some(mut existing) = taken {
             reconcile_node(document, dispatch, &mut existing, new_child)?;
             position_child(parent, &existing.node, i)?;
             existing.key = Some(key.clone());
@@ -986,7 +990,7 @@ where
     }
 
     // Removed by the diff: unmount (releasing listeners/handles) and detach.
-    for (_, removed) in old_by_key {
+    for removed in old_by_key.into_values().flatten() {
         removed.unmount();
         if let Some(parent_node) = removed.node.parent_node() {
             let _ = parent_node.remove_child(&removed.node);
@@ -1000,13 +1004,15 @@ where
 /// Re-orders `node` so it sits at index `i` among `parent`'s children, using
 /// `insertBefore`. A no-op when already in place.
 fn position_child(parent: &Element, node: &Node, i: usize) -> Result<(), wasm_bindgen::JsValue> {
-    let reference: Option<Element> = parent.children().item(i as u32);
-    let already = match reference.as_deref() {
+    // Index every child node, not only elements: a text node is a child too, and an element-only
+    // index would put a node after the wrong sibling in mixed content.
+    let reference: Option<Node> = parent.child_nodes().item(i as u32);
+    let already = match reference.as_ref() {
         Some(r) => node.is_same_node(Some(r)),
         None => false,
     };
     if !already {
-        parent.insert_before(node, reference.as_deref())?;
+        parent.insert_before(node, reference.as_ref())?;
     }
     Ok(())
 }
@@ -1316,6 +1322,20 @@ fn new_ui_text<Msg>(ui: &UITree<Msg>) -> Option<&str> {
 const AUTHOR_ATTRS_MARKER: &str = "data-af-attrs";
 
 /// Sets or removes a single attribute so the element matches `value`.
+/// The URL if it is safe to use as an `href` or `src`, else `None` (the attribute is then left
+/// off). See [`tpt_appfront_core::url::is_safe_url`].
+fn safe_url(url: &str) -> Option<&str> {
+    tpt_appfront_core::url::is_safe_url(url).then_some(url)
+}
+
+/// Sets a URL-valued attribute only when the URL is safe.
+fn set_url_attribute(el: &Element, name: &str, url: &str) -> Result<(), wasm_bindgen::JsValue> {
+    match safe_url(url) {
+        Some(url) => el.set_attribute(name, url),
+        None => Ok(()),
+    }
+}
+
 fn sync_attribute(el: &Element, name: &str, value: Option<&str>) {
     match value {
         Some(value) => {
@@ -1617,13 +1637,13 @@ where
         }
         NodeKind::Image { src, alt } => {
             let el = document.create_element("img")?;
-            el.set_attribute("src", src)?;
+            set_url_attribute(&el, "src", src)?;
             el.set_attribute("alt", alt)?;
             el.into()
         }
         NodeKind::Link { href, text } => {
             let el = document.create_element("a")?;
-            el.set_attribute("href", href)?;
+            set_url_attribute(&el, "href", href)?;
             el.set_text_content(Some(text));
             el.into()
         }
@@ -1637,7 +1657,7 @@ where
                 MediaType::Video => "video",
             };
             let el = document.create_element(tag)?;
-            el.set_attribute("src", src)?;
+            set_url_attribute(&el, "src", src)?;
             el.set_attribute("controls", "")?;
             if !alt.is_empty() {
                 el.set_attribute("aria-label", alt)?;

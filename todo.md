@@ -422,7 +422,7 @@ Source: 2026-12-31 platform review (plan: `C:\Users\phill\.claude\plans\review-p
 - [x] Server: header-read timeout (10 s) on every HTTP/1 connection via a hyper timer (`router.rs` `http1_connection`). Test: `idle_connection_is_closed_when_headers_never_finish`
 - [x] Server: `on_command` runs on the blocking pool (`spawn_blocking`); a panicking handler answers 500 (`router/handlers.rs` `command_response`). The 10 s request timeout still answers the client, but cannot stop the handler. Test: `panicking_command_handler_answers_500_without_taking_the_server_down`
 - [x] PWA: the worker stores only successful responses; precached assets stay cache-first until `cache_name` changes, and other GETs are network-first; update detection moved to the page (`controllerchange` gated on a prior controller), since the worker cannot observe its own. Tests: `generated_scripts_parse_as_javascript` (runs `node --check`), `service_worker_stores_only_successful_responses`
-- [~] HTML: `href`/`src` drop unsafe schemes (`javascript:`, `data:`, `vbscript:`, whitespace-obfuscated forms) via `is_safe_url`. Tests in `safety_tests`. DOM side still open
+- [x] HTML and DOM: `href`/`src` drop unsafe schemes (`javascript:`, `data:`, `vbscript:`, whitespace-obfuscated forms). The check lives in `tpt_appfront_core::url::is_safe_url`, shared by both backends. HTML tests in `safety_tests`; DOM browser test `unsafe_link_href_is_not_set_in_the_dom`
 - [x] HTML: Portal `target` is escaped with `esc_attr`
 - [x] HTML: `meta.attrs` render in SSR; event-handler names and unsafe URL values are refused
 - [x] HTML: `render_page_with_head` takes extra head markup; the crawler route adds the page's JSON-LD (`router/handlers.rs` `crawler_html`)
@@ -430,9 +430,9 @@ Source: 2026-12-31 platform review (plan: `C:\Users\phill\.claude\plans\review-p
 - [x] Core: a nested effect or memo no longer clears `CURRENT_CLEANUP`; `RunScope` restores it on drop, including on panic (`signal.rs` `run_effect`). Test: `on_cleanup_after_a_nested_effect_still_registers`
 - [x] Core: an effect that writes a signal it reads no longer panics; its nested re-run is skipped while it runs (`running` flag, `signal.rs` `run_effect`). Test: `effect_that_writes_a_signal_it_reads_does_not_panic`
 - [x] Core router: `?query` and `#hash` are ignored and path segments are percent-decoded before matching (`crates/tpt-appfront-core/src/router.rs` `match_path`). Tests: `query_and_hash_do_not_affect_matching`, `params_are_percent_decoded`
-- [ ] DOM: duplicate list keys leave orphan DOM nodes (`reconcile_children`)
-- [ ] DOM (?): `position_child` indexes element children only, which misorders mixed text/element siblings; use `child_nodes` (`position_child`)
-- [ ] DOM: list items are bare children of `<ul>` with no `<li>`; invalid HTML, poor screen-reader output, and unlike SSR (`render_node` `NodeKind::List`)
+- [x] DOM: duplicate keys are matched in order and surplus old children are removed, so none is orphaned (`reconcile_children`). Browser test `duplicate_keys_leave_no_orphaned_nodes` (compiled, not yet run in a browser)
+- [x] DOM: `position_child` indexes `child_nodes`, so text siblings are counted (`position_child`)
+- [ ] DOM: list items are bare children of `<ul>` with no `<li>`; invalid HTML, poor screen-reader output, and unlike SSR (`render_node` `NodeKind::List`). Still open: wrapping an item in `<li>` changes which node a mounted record owns and how `position_child` is called, so it needs a browser-verified change to `reconcile_children`, `update_list` and `render_node`
 - [ ] MCP: no `ping`; duplicate tool names from repeated actions; unknown tool names reach `on_command`; bad JSON gets no error reply (`crates/tpt-appfront-mcp/src/lib.rs`)
 - [ ] Webview: click script ignores `data-ai-params` (`lib.rs` `INIT_SCRIPT`); add a navigation handler that blocks non-`app://` navigation so the IPC bridge is not exposed to remote pages
 

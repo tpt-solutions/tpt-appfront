@@ -360,23 +360,7 @@ fn url_attr(buf: &mut String, name: &str, value: &str) {
     }
 }
 
-/// Whether `url` may be used as an `href` or `src`. Relative URLs, fragments and the `http`,
-/// `https`, `mailto` and `tel` schemes are allowed. `javascript:`, `data:`, `vbscript:` and every
-/// other scheme are not. Browsers ignore ASCII whitespace and control characters inside a scheme
-/// (`java\tscript:` still runs), so those are removed before the check.
-pub fn is_safe_url(url: &str) -> bool {
-    let cleaned: String = url
-        .chars()
-        .filter(|c| !c.is_ascii_whitespace() && !c.is_ascii_control())
-        .collect();
-    match cleaned.find([':', '/', '?', '#']) {
-        Some(i) if cleaned.as_bytes()[i] == b':' => matches!(
-            cleaned[..i].to_ascii_lowercase().as_str(),
-            "http" | "https" | "mailto" | "tel"
-        ),
-        _ => true,
-    }
-}
+pub use tpt_appfront_core::url::is_safe_url;
 
 /// Attribute names a `meta.attrs` entry may use. Event-handler attributes (`on*`) are refused,
 /// and so is any name with characters that could end the attribute.

@@ -47,19 +47,16 @@ fn grid(rows: usize, windowed: bool) -> UITree<Msg> {
 fn windowed_grid_rerender_shows_the_same_window_not_more_rows() {
     let container = div();
     let mut root = mount(&container, &grid(100, true), dispatch()).unwrap();
-    let before = container
-        .query_selector_all("tbody tr")
-        .unwrap()
-        .length();
+    let before = container.query_selector_all("tbody tr").unwrap().length();
 
     root.render(&grid(120, true))
         .expect("windowed grid re-renders in place");
 
-    let after = container
-        .query_selector_all("tbody tr")
-        .unwrap()
-        .length();
-    assert_eq!(before, after, "re-render must rebuild the window, not append rows");
+    let after = container.query_selector_all("tbody tr").unwrap().length();
+    assert_eq!(
+        before, after,
+        "re-render must rebuild the window, not append rows"
+    );
     root.unmount();
 }
 
@@ -158,7 +155,11 @@ fn textarea_follows_an_app_cleared_value_after_user_typing() {
     // text-content comparison skipped the update.
     root.render(&view("")).unwrap();
 
-    assert_eq!(area.value(), "", "the app's cleared value reaches the field");
+    assert_eq!(
+        area.value(),
+        "",
+        "the app's cleared value reaches the field"
+    );
     root.unmount();
 }
 
@@ -188,4 +189,57 @@ fn router_navigation_reconciles_the_same_root_instead_of_remounting() {
         "a same-kind route must reconcile in place, not remount"
     );
     assert!(container.inner_html().contains("about"), "new route shown");
+}
+
+#[wasm_bindgen_test]
+fn unsafe_link_href_is_not_set_in_the_dom() {
+    let ui: UITree<Msg> = UITree::container(|c: &mut ContainerBuilder<Msg>| {
+        c.link("javascript:alert(1)", "go");
+    });
+    let container = div();
+    mount(&container, &ui, dispatch()).unwrap();
+    let link = container
+        .query_selector("a")
+        .unwrap()
+        .expect("link rendered");
+    assert!(
+        !link.has_attribute("href"),
+        "javascript: href must not reach the DOM"
+    );
+    assert_eq!(link.text_content().as_deref(), Some("go"));
+}
+
+#[wasm_bindgen_test]
+fn duplicate_keys_leave_no_orphaned_nodes() {
+    let list = |keys: &'static [&'static str]| {
+        UITree::container(|c: &mut ContainerBuilder<Msg>| {
+            c.list(|l: &mut ContainerBuilder<Msg>| {
+                for key in keys {
+                    l.text(*key).key(*key);
+                }
+            });
+        })
+    };
+    let container = div();
+    let mut root = mount(&container, &list(&["dup", "dup"]), dispatch()).unwrap();
+    assert_eq!(
+        container
+            .query_selector("ul")
+            .unwrap()
+            .unwrap()
+            .children()
+            .length(),
+        2
+    );
+
+    root.render(&list(&["dup"]))
+        .expect("duplicate keys reconcile in place");
+
+    let ul = container.query_selector("ul").unwrap().unwrap();
+    assert_eq!(
+        ul.children().length(),
+        1,
+        "the surplus duplicate must be removed, not left in the DOM"
+    );
+    root.unmount();
 }

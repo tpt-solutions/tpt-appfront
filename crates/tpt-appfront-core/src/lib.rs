@@ -19,6 +19,7 @@ pub mod suspense;
 pub mod text_words;
 pub mod theme;
 pub mod ui_tree;
+pub mod url;
 pub mod virtual_scroll;
 
 pub use context::{provide_context, use_context, Context};
