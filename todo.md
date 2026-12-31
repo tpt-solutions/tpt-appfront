@@ -426,9 +426,9 @@ Source: 2026-12-31 platform review (plan: `C:\Users\phill\.claude\plans\review-p
 - [x] HTML: Portal `target` is escaped with `esc_attr`
 - [x] HTML: `meta.attrs` render in SSR; event-handler names and unsafe URL values are refused
 - [x] HTML: `render_page_with_head` takes extra head markup; the crawler route adds the page's JSON-LD (`router/handlers.rs` `crawler_html`)
-- [ ] Core: `create_memo` forms an `Rc` cycle (signal → effect → closure → signal); memos never free and keep recomputing. Hold a `Weak` (`signal.rs` `create_memo`)
-- [ ] Core: a nested effect or memo clears `CURRENT_CLEANUP`, so later `on_cleanup` calls in the outer effect are ignored; save and restore it (`signal.rs` `run_effect`)
-- [ ] Core: an effect that writes a signal it reads panics with `BorrowMutError` on its first run (`signal.rs` `run_effect`)
+- [x] Core: `create_memo` no longer forms an `Rc` cycle; the memo's effect holds a `Weak` to its signal, so dropped memos are freed (`signal.rs` `create_memo`). Test: `dropped_memo_is_freed`
+- [x] Core: a nested effect or memo no longer clears `CURRENT_CLEANUP`; `RunScope` restores it on drop, including on panic (`signal.rs` `run_effect`). Test: `on_cleanup_after_a_nested_effect_still_registers`
+- [x] Core: an effect that writes a signal it reads no longer panics; its nested re-run is skipped while it runs (`running` flag, `signal.rs` `run_effect`). Test: `effect_that_writes_a_signal_it_reads_does_not_panic`
 - [ ] Core router: `Router` does not strip `?query`/`#hash` or percent-decode the path (`crates/tpt-appfront-core/src/router.rs`)
 - [ ] DOM: duplicate list keys leave orphan DOM nodes (`reconcile_children`)
 - [ ] DOM (?): `position_child` indexes element children only, which misorders mixed text/element siblings; use `child_nodes` (`position_child`)

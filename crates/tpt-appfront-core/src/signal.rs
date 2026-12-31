@@ -47,6 +47,10 @@ struct EffectNode {
     /// the start of every run and recomputed as `get()` is called, so it
     /// self-corrects when an effect's dependencies change between runs.
     rank: Cell<u32>,
+    /// True while the effect's body runs. A write from inside the body can
+    /// schedule this same effect again; that nested run is skipped (see
+    /// [`run_effect`]) because its body is already borrowed.
+    running: Cell<bool>,
 }
 
 thread_local! {
@@ -434,6 +438,9 @@ impl<T: Clone + PartialEq + 'static> Signal<T> {
 /// output) and correct diamond-dependency ordering: a memo's internal effect
 /// is ranked above the effects of any memo it depends on, so `flush()`
 /// always settles producers before consumers.
+/// The weak link from a memo's effect to its own signal, filled in after the first run.
+type MemoSignalCell<T> = Rc<RefCell<Option<Weak<RefCell<SignalInner<T>>>>>>;
+
 pub fn create_memo<T: Clone + PartialEq + 'static>(compute: impl Fn() -> T + 'static) -> Signal<T> {
     // The memo's `Signal` can't exist until we know its initial value, but
     // computing that value (to track dependencies correctly) requires
@@ -441,20 +448,28 @@ pub fn create_memo<T: Clone + PartialEq + 'static>(compute: impl Fn() -> T + 'st
     // very first result into, before the real signal exists.
     let first_value: Rc<RefCell<Option<T>>> = Rc::new(RefCell::new(None));
     let first_value_for_effect = Rc::clone(&first_value);
-    let memo_signal_cell: Rc<RefCell<Option<Signal<T>>>> = Rc::new(RefCell::new(None));
+    // A `Weak` on purpose: the memo's effect is owned by the signal (via `memo_effect`), so a
+    // strong reference here would close an `Rc` cycle and the memo would never be freed.
+    let memo_signal_cell: MemoSignalCell<T> = Rc::new(RefCell::new(None));
     let memo_signal_for_effect = Rc::clone(&memo_signal_cell);
 
     let node = Rc::new(EffectNode {
         f: RefCell::new(Box::new(move || {
             let value = compute();
-            match memo_signal_for_effect.borrow().as_ref() {
-                Some(signal) => signal.set_if_changed(value),
+            let target = memo_signal_for_effect.borrow().clone();
+            match target {
+                Some(inner) => {
+                    if let Some(inner) = inner.upgrade() {
+                        Signal { inner }.set_if_changed(value);
+                    }
+                }
                 None => *first_value_for_effect.borrow_mut() = Some(value),
             }
         })),
         deps: RefCell::new(Vec::new()),
         cleanups: RefCell::new(Vec::new()),
         rank: Cell::new(0),
+        running: Cell::new(false),
     });
 
     // First run: computes exactly once and tracks dependencies via `get()`.
@@ -466,7 +481,7 @@ pub fn create_memo<T: Clone + PartialEq + 'static>(compute: impl Fn() -> T + 'st
 
     let memo_signal = Signal::new(initial);
     memo_signal.inner.borrow_mut().memo_effect = Some(Rc::clone(&node));
-    *memo_signal_cell.borrow_mut() = Some(memo_signal.clone());
+    *memo_signal_cell.borrow_mut() = Some(Rc::downgrade(&memo_signal.inner));
     memo_signal
 }
 
@@ -499,12 +514,20 @@ pub fn create_effect(f: impl FnMut() + 'static) -> EffectHandle {
         deps: RefCell::new(Vec::new()),
         cleanups: RefCell::new(Vec::new()),
         rank: Cell::new(0),
+        running: Cell::new(false),
     });
     run_effect(&node);
     EffectHandle { _inner: node }
 }
 
 fn run_effect(node: &Rc<EffectNode>) {
+    // Re-entered from inside this effect's own body (it wrote a signal it reads). The body is
+    // already borrowed, so the nested run is skipped. The write still lands, and the next run
+    // reads it.
+    if node.running.replace(true) {
+        return;
+    }
+    let _running = RunningFlag(node);
     node.rank.set(0);
     let mut stale_deps = node.deps.replace(Vec::new());
     let effect_ptr: *const EffectNode = Rc::as_ptr(node);
@@ -523,13 +546,42 @@ fn run_effect(node: &Rc<EffectNode>) {
         cleanup();
     }
 
-    EFFECT_STACK.with(|stack| stack.borrow_mut().push(Rc::clone(node)));
-    CURRENT_CLEANUP.with(|c| *c.borrow_mut() = Some(Rc::downgrade(node)));
+    let _scope = RunScope::enter(node);
     (node.f.borrow_mut())();
-    CURRENT_CLEANUP.with(|c| *c.borrow_mut() = None);
-    EFFECT_STACK.with(|stack| {
-        stack.borrow_mut().pop();
-    });
+}
+
+/// Clears [`EffectNode::running`] when a run ends, including by panic.
+struct RunningFlag<'a>(&'a EffectNode);
+
+impl Drop for RunningFlag<'_> {
+    fn drop(&mut self) {
+        self.0.running.set(false);
+    }
+}
+
+/// Makes `node` the current effect (for `track` and `on_cleanup`) for the duration of its body.
+/// On drop, the previous current effect is restored, so a nested effect does not leave the outer
+/// effect without its cleanup slot. Restoring on drop also covers panics.
+struct RunScope {
+    prev_cleanup: Option<Weak<EffectNode>>,
+}
+
+impl RunScope {
+    fn enter(node: &Rc<EffectNode>) -> Self {
+        EFFECT_STACK.with(|stack| stack.borrow_mut().push(Rc::clone(node)));
+        let prev_cleanup = CURRENT_CLEANUP.with(|c| c.replace(Some(Rc::downgrade(node))));
+        RunScope { prev_cleanup }
+    }
+}
+
+impl Drop for RunScope {
+    fn drop(&mut self) {
+        EFFECT_STACK.with(|stack| {
+            stack.borrow_mut().pop();
+        });
+        let prev = self.prev_cleanup.take();
+        CURRENT_CLEANUP.with(|c| *c.borrow_mut() = prev);
+    }
 }
 
 /// Registers `cleanup` to run before the currently-running effect's next run
@@ -892,6 +944,49 @@ mod tests {
             *seen.borrow(),
             vec![11, 110, 150],
             "shallow no longer reacts to a; only deep_of_a updates (100 + 5*10)"
+        );
+    }
+
+    #[test]
+    fn effect_that_writes_a_signal_it_reads_does_not_panic() {
+        let s = Signal::new(0);
+        let s2 = s.clone();
+        let _h = create_effect(move || {
+            if s2.get() == 0 {
+                s2.set(5);
+            }
+        });
+        assert_eq!(s.get(), 5);
+    }
+
+    #[test]
+    fn on_cleanup_after_a_nested_effect_still_registers() {
+        let ran = Rc::new(Cell::new(0));
+        let ran_outer = Rc::clone(&ran);
+        let handle = create_effect(move || {
+            let _inner = create_effect(|| {});
+            let ran_cleanup = Rc::clone(&ran_outer);
+            on_cleanup(move || ran_cleanup.set(ran_cleanup.get() + 1));
+        });
+        drop(handle);
+        assert_eq!(
+            ran.get(),
+            1,
+            "outer cleanup must still run after a nested effect"
+        );
+    }
+
+    #[test]
+    fn dropped_memo_is_freed() {
+        let src = Signal::new(1);
+        let src2 = src.clone();
+        let memo = create_memo(move || src2.get() * 2);
+        assert_eq!(memo.get(), 2);
+        let weak = Rc::downgrade(&memo.inner);
+        drop(memo);
+        assert!(
+            weak.upgrade().is_none(),
+            "memo should not be kept alive by its own effect"
         );
     }
 
