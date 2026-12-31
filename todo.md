@@ -433,7 +433,7 @@ Source: 2026-12-31 platform review (plan: `C:\Users\phill\.claude\plans\review-p
 - [x] DOM: duplicate keys are matched in order and surplus old children are removed, so none is orphaned (`reconcile_children`). Browser test `duplicate_keys_leave_no_orphaned_nodes` (compiled, not yet run in a browser)
 - [x] DOM: `position_child` indexes `child_nodes`, so text siblings are counted (`position_child`)
 - [ ] DOM: list items are bare children of `<ul>` with no `<li>`; invalid HTML, poor screen-reader output, and unlike SSR (`render_node` `NodeKind::List`). Still open: wrapping an item in `<li>` changes which node a mounted record owns and how `position_child` is called, so it needs a browser-verified change to `reconcile_children`, `update_list` and `render_node`
-- [ ] MCP: no `ping`; duplicate tool names from repeated actions; unknown tool names reach `on_command`; bad JSON gets no error reply (`crates/tpt-appfront-mcp/src/lib.rs`)
+- [x] MCP: `ping` answers an empty result; each tool name is listed once; a `tools/call` for a name not advertised is a -32602 error and never reaches `on_command`; a malformed frame gets a -32700 reply (`crates/tpt-appfront-mcp/src/lib.rs`). Tests: `ping_gets_an_empty_result`, `unknown_tool_is_an_error_and_never_reaches_on_command`, `a_shared_action_is_listed_once`, `a_malformed_frame_gets_a_parse_error_reply`
 - [ ] Webview: click script ignores `data-ai-params` (`lib.rs` `INIT_SCRIPT`); add a navigation handler that blocks non-`app://` navigation so the IPC bridge is not exposed to remote pages
 
 ### 25c — Missing features (Stage C)

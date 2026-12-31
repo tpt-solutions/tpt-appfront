@@ -146,13 +146,22 @@ impl<Msg> McpServer<Msg> {
 
             let trimmed = match std::str::from_utf8(&buf) {
                 Ok(s) => s.trim(),
-                Err(_) => continue,
+                Err(_) => {
+                    write_parse_error(out)?;
+                    continue;
+                }
             };
             if trimmed.is_empty() {
                 continue;
             }
-            let Ok(request) = serde_json::from_str::<Value>(trimmed) else {
-                continue; // malformed frame — drop it rather than crash the server
+            // A frame that is not JSON gets a JSON-RPC parse error, with a null id because no id
+            // could be read. The client then knows the frame was rejected, rather than waiting.
+            let request = match serde_json::from_str::<Value>(trimmed) {
+                Ok(request) => request,
+                Err(_) => {
+                    write_parse_error(out)?;
+                    continue;
+                }
             };
             if let Some(response) = self.handle_request(&request) {
                 writeln!(out, "{}", serde_json::to_string(&response)?)?;
@@ -178,6 +187,8 @@ impl<Msg> McpServer<Msg> {
                 }
             })),
             "notifications/initialized" | "notifications/cancelled" => None,
+            // `ping` is answered with an empty result, so clients can check the connection.
+            "ping" => Some(json!({ "jsonrpc": "2.0", "id": id, "result": {} })),
             "tools/list" => Some(json!({
                 "jsonrpc": "2.0",
                 "id": id,
@@ -186,6 +197,17 @@ impl<Msg> McpServer<Msg> {
             "tools/call" => {
                 let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
                 let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+                // Only a tool this server advertised may run. An unknown name is an error, not a
+                // call into the app's `on_command`.
+                if !self.tool_names().iter().any(|t| t == name) {
+                    return id.map(|id| {
+                        json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "error": { "code": -32602, "message": format!("unknown tool: {name}") }
+                        })
+                    });
+                }
                 let arguments: HashMap<String, Value> = params
                     .get("arguments")
                     .and_then(Value::as_object)
@@ -206,6 +228,14 @@ impl<Msg> McpServer<Msg> {
     /// One MCP tool per interactive element that carries an `ai_action`
     /// (via [`query_state`]), plus two always-available built-ins:
     /// `query_state` (read-only UI snapshot) and `navigate` (route change).
+    /// The names of the tools in [`McpServer::tool_defs`].
+    fn tool_names(&self) -> Vec<String> {
+        self.tool_defs()
+            .iter()
+            .filter_map(|t| t.get("name").and_then(Value::as_str).map(str::to_string))
+            .collect()
+    }
+
     fn tool_defs(&self) -> Vec<Value> {
         let ui = (self.build_ui)();
         let state = query_state(&ui);
@@ -229,8 +259,17 @@ impl<Msg> McpServer<Msg> {
             }),
         ];
 
+        // Two elements can share an action. Each name is listed once, so a client never sees two
+        // tools with the same name. The built-in names come first and keep their place.
+        let mut seen: std::collections::HashSet<String> = tools
+            .iter()
+            .filter_map(|t| t.get("name").and_then(Value::as_str).map(str::to_string))
+            .collect();
         for el in &state.interactive_elements {
             let Some(action) = &el.action else { continue };
+            if !seen.insert(action.clone()) {
+                continue;
+            }
             let mut properties = serde_json::Map::new();
             for (key, example) in &el.params {
                 properties.insert(
@@ -290,6 +329,17 @@ impl<Msg> McpServer<Msg> {
             }
         })
     }
+}
+
+/// Writes the JSON-RPC parse error (`-32700`) for a frame that could not be read.
+fn write_parse_error<W: Write>(out: &mut W) -> io::Result<()> {
+    let response = json!({
+        "jsonrpc": "2.0",
+        "id": null,
+        "error": { "code": -32700, "message": "parse error: frame is not valid JSON" }
+    });
+    writeln!(out, "{}", serde_json::to_string(&response)?)?;
+    out.flush()
 }
 
 #[cfg(test)]
@@ -391,6 +441,63 @@ mod tests {
         assert_eq!(resp["result"]["isError"], false);
         let text = resp["result"]["content"][0]["text"].as_str().unwrap();
         assert!(text.contains("Buy milk"));
+    }
+
+    #[test]
+    fn ping_gets_an_empty_result() {
+        let req = json!({"jsonrpc": "2.0", "id": 9, "method": "ping"});
+        let resp = test_server().handle_request(&req).unwrap();
+        assert_eq!(resp["id"], json!(9));
+        assert_eq!(resp["result"], json!({}));
+    }
+
+    #[test]
+    fn unknown_tool_is_an_error_and_never_reaches_on_command() {
+        // The stub `on_command` answers an error for every action it does not know. An error
+        // with code -32602 shows the call was refused before it got there.
+        let req = json!({
+            "jsonrpc": "2.0", "id": 10, "method": "tools/call",
+            "params": { "name": "not_a_tool", "arguments": {} }
+        });
+        let resp = test_server().handle_request(&req).unwrap();
+        assert_eq!(resp["error"]["code"], json!(-32602), "{resp}");
+        assert!(resp.get("result").is_none(), "{resp}");
+    }
+
+    #[test]
+    fn a_shared_action_is_listed_once() {
+        let server = McpServer::new(
+            "app",
+            "0.1.0",
+            || {
+                UITree::<TestMsg>::container(|c: &mut ContainerBuilder<TestMsg>| {
+                    c.button("A").on_click(TestMsg::Add).ai_action("save");
+                    c.button("B").on_click(TestMsg::Add).ai_action("save");
+                })
+            },
+            |_| McpCommandResult::ok("ok"),
+        );
+        let names: Vec<String> = server
+            .tool_defs()
+            .iter()
+            .filter_map(|t| t["name"].as_str().map(str::to_string))
+            .collect();
+        assert_eq!(
+            names.iter().filter(|n| *n == "save").count(),
+            1,
+            "{names:?}"
+        );
+    }
+
+    #[test]
+    fn a_malformed_frame_gets_a_parse_error_reply() {
+        let mut out: Vec<u8> = Vec::new();
+        test_server()
+            .run_on(&b"this is not json\n"[..], &mut out)
+            .unwrap();
+        let reply: Value = serde_json::from_slice(&out).expect("one JSON-RPC reply line");
+        assert_eq!(reply["error"]["code"], json!(-32700));
+        assert_eq!(reply["id"], Value::Null);
     }
 
     #[test]
