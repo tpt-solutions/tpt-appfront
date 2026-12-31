@@ -434,7 +434,7 @@ Source: 2026-12-31 platform review (plan: `C:\Users\phill\.claude\plans\review-p
 - [x] DOM: `position_child` indexes `child_nodes`, so text siblings are counted (`position_child`)
 - [ ] DOM: list items are bare children of `<ul>` with no `<li>`; invalid HTML, poor screen-reader output, and unlike SSR (`render_node` `NodeKind::List`). Still open: wrapping an item in `<li>` changes which node a mounted record owns and how `position_child` is called, so it needs a browser-verified change to `reconcile_children`, `update_list` and `render_node`
 - [x] MCP: `ping` answers an empty result; each tool name is listed once; a `tools/call` for a name not advertised is a -32602 error and never reaches `on_command`; a malformed frame gets a -32700 reply (`crates/tpt-appfront-mcp/src/lib.rs`). Tests: `ping_gets_an_empty_result`, `unknown_tool_is_an_error_and_never_reaches_on_command`, `a_shared_action_is_listed_once`, `a_malformed_frame_gets_a_parse_error_reply`
-- [ ] Webview: click script ignores `data-ai-params` (`lib.rs` `INIT_SCRIPT`); add a navigation handler that blocks non-`app://` navigation so the IPC bridge is not exposed to remote pages
+- [x] Webview: the click script passes `data-ai-params` as the action's params, and navigation is limited to the app origin (`app://`, or `app.localhost` on Windows) by `is_app_url` (`crates/tpt-appfront-webview/src/lib.rs`, `manager.rs`). Test: `only_the_app_origin_may_navigate`
 
 ### 25c — Missing features (Stage C)
 - [ ] Canvas: mouse wheel ignored (`scene.rs`), so nothing scrolls; add a scroll container

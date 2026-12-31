@@ -374,7 +374,13 @@ const INIT_SCRIPT: &str = r#"
       var el = ev.target;
       while (el && el !== document) {
         if (el.hasAttribute && el.hasAttribute("data-ai-action")) {
-          window.__appfront.post(el.getAttribute("data-ai-action"));
+          // The SSR markup carries the action's parameters as a JSON object in data-ai-params.
+          var params = {};
+          var raw = el.getAttribute("data-ai-params");
+          if (raw) {
+            try { params = JSON.parse(raw) || {}; } catch (e) { params = {}; }
+          }
+          window.__appfront.post(el.getAttribute("data-ai-action"), params);
           return;
         }
         el = el.parentNode;
@@ -384,6 +390,18 @@ const INIT_SCRIPT: &str = r#"
   );
 })();
 "#;
+
+/// Whether a navigation may load in a webview page. Only the app's own origin may, which is the
+/// `app://` custom protocol. Wry maps it to an `http(s)://app.localhost` URL on Windows, so both
+/// forms count. `about:blank` is allowed for the empty initial document. Everything else is
+/// refused, so a link cannot take the window to a remote page that would then reach the IPC
+/// bridge.
+pub(crate) fn is_app_url(url: &str) -> bool {
+    url.starts_with("app://")
+        || url.starts_with("http://app.localhost/")
+        || url.starts_with("https://app.localhost/")
+        || url == "about:blank"
+}
 
 /// Opens the webview window, serves `dist_dir` over the `app://` custom
 /// protocol, and runs the native event loop until the window is closed.
@@ -587,6 +605,17 @@ mod tests {
             action: action.to_string(),
             params,
         }
+    }
+
+    #[test]
+    fn only_the_app_origin_may_navigate() {
+        assert!(is_app_url("app://localhost/index.html"));
+        assert!(is_app_url("http://app.localhost/index.html"));
+        assert!(is_app_url("about:blank"));
+        assert!(!is_app_url("https://example.com/"));
+        assert!(!is_app_url("http://example.com/app.localhost"));
+        assert!(!is_app_url("javascript:alert(1)"));
+        assert!(!is_app_url("file:///etc/passwd"));
     }
 
     #[test]

@@ -125,6 +125,7 @@ impl AppBuilder {
 
             let webview = WebViewBuilder::new()
                 .with_initialization_script(crate::INIT_SCRIPT)
+                .with_navigation_handler(|url| crate::is_app_url(&url))
                 .with_custom_protocol("app".to_string(), move |_id, request| {
                     serve(&dist_dir, &request)
                 })
