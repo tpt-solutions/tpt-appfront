@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Dependency updates since 0.2.0: `taffy` 0.17, `notify` 9, `wry` 0.58, `winreg` 0.56, `fs4` 1.1, `dirs` 7 and `windows-sys` 0.101. `tpt-window` is pinned to crates.io 0.1.0.
+
+### Fixed
+- `tpt-appfront-webview`: the single-instance lock is ported to the `fs4` 1.x API.
+
+## [0.2.0] - 2026-11-28
+
 ### Added
 - `tpt-appfront` umbrella crate: feature flags for each backend (`dom`, `canvas`, `html`, `ai-schema`, `server`, `tui`, `mcp`, `test`, `templates`) and a `prelude`. The `view!`, `rsx!` and `#[component]` macros resolve core paths through `proc-macro-crate`, so the umbrella alone is enough. The webview crate is not behind a feature because it is not published.
 - `tpt-appfront-test` crate: a headless `Harness` (find, click, type, press key, drain and assert emitted messages), `lint_tree` (accessibility and AI-affordance linter) and `assert_accessible`.
@@ -43,6 +51,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tpt-appfront-macros`: custom component tags such as `<LoginForm/>` resolve `tpt-appfront-templates` through the calling crate's dependencies or the umbrella, instead of requiring a direct dependency.
 - `tpt-appfront-webview`: the crate compiles again. It is ported to the wry 0.57 API, and `tao` 0.37 is a regular dependency.
 - `tpt-appfront-cli`: `doctor` probes `cargo packager --version` instead of only checking `cargo` on `PATH`. A missing install is a warning.
+
+## [0.1.1]
+
+No changelog entry was written when 0.1.1 was published. The version bump is commit `a6ca247` (2026-07-27). Run `git log a6ca247^..a6ca247` or compare against the `v0.1.0` history for its contents.
 
 ## [0.1.0] - First tagged release
 
