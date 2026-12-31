@@ -24,7 +24,7 @@ use ratatui::crossterm::terminal::{
 };
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style, Stylize};
-use ratatui::widgets::{Block, Borders, Cell, List, ListItem, Paragraph, Row, Table, Wrap};
+use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table, Wrap};
 use ratatui::{Frame, Terminal};
 use tpt_appfront_core::ui_tree::{MediaType, OnInput, OnToggle};
 use tpt_appfront_core::{
@@ -165,22 +165,14 @@ fn collect_interactive<Msg: Clone>(ui: &UITree<Msg>) -> Vec<InteractiveNode<Msg>
     out
 }
 
-/// Best-effort single-line text for a node (used by `List` item rendering).
-fn node_text<Msg>(ui: &UITree<Msg>) -> String {
+/// Terminal rows one `List` item needs. A container stacks its children, a
+/// textarea draws a bordered box, and every other node is one row. Items are
+/// rendered as full subtrees, so a container item keeps its buttons and text.
+fn item_rows<Msg>(ui: &UITree<Msg>) -> u16 {
     match &ui.kind {
-        NodeKind::Text { text } => text.clone(),
-        NodeKind::Heading { text, .. } => text.clone(),
-        NodeKind::Button { label } => label.clone(),
-        NodeKind::Input { value } => value.clone(),
-        NodeKind::Textarea { value } => value.clone(),
-        NodeKind::Checkbox { label, .. } => label.clone(),
-        NodeKind::Select { selected, .. } => selected.clone(),
-        NodeKind::Radio { selected, .. } => selected.clone(),
-        NodeKind::Image { alt, .. } => alt.clone(),
-        NodeKind::Link { text, .. } => text.clone(),
-        NodeKind::Media { alt, .. } => alt.clone(),
-        NodeKind::Viewport { alt, .. } => alt.clone(),
-        _ => String::new(),
+        NodeKind::Container { children } => children.iter().map(item_rows).sum::<u16>().max(1),
+        NodeKind::Textarea { .. } => 3,
+        _ => 1,
     }
 }
 
@@ -349,38 +341,35 @@ fn render_node<Msg: Clone>(
             frame.render_widget(Paragraph::new(text).style(style), area);
         }
         NodeKind::List { items } => {
-            let (start, end) = tui_window(items.len(), ui.meta.virtual_scroll, area.height);
-            let mut rows: Vec<ListItem> = Vec::with_capacity(items.len());
-            for _ in 0..start {
-                rows.push(ListItem::new(""));
+            let block = Block::default().borders(Borders::ALL).title("list");
+            let inner = block.inner(area);
+            frame.render_widget(block, area);
+            // Only the window is drawn: no padding rows, so a scrolled list
+            // starts with its first visible item at the top.
+            let (start, end) = tui_window(items.len(), ui.meta.virtual_scroll, inner.height);
+            let visible = &items[start..end];
+            if visible.is_empty() {
+                return;
             }
-            for it in &items[start..end] {
-                rows.push(ListItem::new(node_text(it)));
+            let heights: Vec<Constraint> = visible
+                .iter()
+                .map(|it| Constraint::Length(item_rows(it)))
+                .collect();
+            let chunks = Layout::vertical(heights).split(inner);
+            for (it, chunk) in visible.iter().zip(chunks.iter()) {
+                render_node(it, frame, *chunk, inputs, checks, selections, focus_id);
             }
-            for _ in end..items.len() {
-                rows.push(ListItem::new(""));
-            }
-            frame.render_widget(
-                List::new(rows).block(Block::default().borders(Borders::ALL).title("list")),
-                area,
-            );
         }
         NodeKind::DataGrid { columns, rows } => {
             let header: Row = Row::new(columns.iter().map(|c| Cell::from(c.clone())));
             // Reserve one row for the header when computing the visible window.
             let viewport_rows = area.height.saturating_sub(1);
             let (start, end) = tui_window(rows.len(), ui.meta.virtual_scroll, viewport_rows);
-            let blanks: Vec<Cell> = vec![Cell::from(""); columns.len()];
-            let mut body: Vec<Row> = Vec::with_capacity(rows.len());
-            for _ in 0..start {
-                body.push(Row::new(blanks.clone()));
-            }
-            for r in &rows[start..end] {
-                body.push(Row::new(r.iter().map(|c| Cell::from(c.clone()))));
-            }
-            for _ in end..rows.len() {
-                body.push(Row::new(blanks.clone()));
-            }
+            // Only the window is drawn, with no padding rows (see `List`).
+            let body: Vec<Row> = rows[start..end]
+                .iter()
+                .map(|r| Row::new(r.iter().map(|c| Cell::from(c.clone()))))
+                .collect();
             let widths: Vec<Constraint> = if columns.is_empty() {
                 vec![Constraint::Percentage(100)]
             } else {
@@ -455,6 +444,10 @@ pub struct TuiDriver<Msg: Clone> {
     /// When set, large unconfigured `List`/`DataGrid` nodes are auto-windowed
     /// via [`apply_auto_virtual_scroll`] on every render.
     auto_optimize: bool,
+    /// The last `initial_value` seen for each node ID. A change means the app
+    /// changed the field, so the typed draft for that node is stale (see
+    /// [`TuiDriver::refresh`]).
+    seen_values: HashMap<u64, Option<String>>,
 }
 
 impl<Msg: Clone> TuiDriver<Msg> {
@@ -464,6 +457,10 @@ impl<Msg: Clone> TuiDriver<Msg> {
         let mut ui = ui.clone();
         ui.assign_ids();
         let interactive = collect_interactive(&ui);
+        let seen_values = interactive
+            .iter()
+            .map(|n| (n.id, n.initial_value.clone()))
+            .collect();
         TuiDriver {
             interactive,
             focus: 0,
@@ -472,6 +469,7 @@ impl<Msg: Clone> TuiDriver<Msg> {
             selections: HashMap::new(),
             quit: false,
             auto_optimize: false,
+            seen_values,
         }
     }
 
@@ -482,10 +480,22 @@ impl<Msg: Clone> TuiDriver<Msg> {
     ///
     /// Note: IDs are positional, so interaction state (`inputs`, `checks`, `selections`) follows
     /// the position, not the node's `key`, until those maps are keyed by `key`.
+    ///
+    /// A node whose tree value changed since the last frame has its typed draft, checkbox toggle
+    /// and selection dropped, so the value the app now holds is what shows. A draft the app has
+    /// not changed stays, which keeps an app that ignores `on_input` usable.
     pub fn refresh(&mut self, ui: &mut UITree<Msg>) {
         ui.assign_ids();
         let focused = self.focus_id();
         self.interactive = collect_interactive(ui);
+        for node in &self.interactive {
+            let previous = self.seen_values.insert(node.id, node.initial_value.clone());
+            if previous.is_some_and(|p| p != node.initial_value) {
+                self.inputs.remove(&node.id);
+                self.checks.remove(&node.id);
+                self.selections.remove(&node.id);
+            }
+        }
         self.focus = focused
             .and_then(|id| self.interactive.iter().position(|n| n.id == id))
             .unwrap_or_else(|| self.focus.min(self.interactive.len().saturating_sub(1)));
@@ -615,6 +625,12 @@ impl<Msg: Clone> TuiDriver<Msg> {
         if key.kind != KeyEventKind::Press {
             return Vec::new();
         }
+        // Ctrl+C quits. Raw mode turns it into a key event rather than a signal, and the app
+        // cannot swallow it.
+        if is_ctrl_c(&key) {
+            self.quit = true;
+            return Vec::new();
+        }
         if self.interactive.is_empty() {
             // No interactive nodes: only Esc quits.
             if key.code == KeyCode::Esc {
@@ -640,7 +656,9 @@ impl<Msg: Clone> TuiDriver<Msg> {
             KeyCode::Up | KeyCode::Left if is_cyclable => out.extend(self.cycle_option(-1)),
             KeyCode::Down | KeyCode::Right => self.step_focus(1, &mut out),
             KeyCode::Up | KeyCode::Left => self.step_focus(-1, &mut out),
-            KeyCode::Char(c) if self.is_text_focused() => {
+            // A Ctrl chord is not text. Ctrl+Alt stays text, since that is how AltGr types on
+            // some keyboards.
+            KeyCode::Char(c) if self.is_text_focused() && !is_ctrl_chord(&key) => {
                 out.extend(self.edit_focused(|buf| buf.push(c)));
             }
             KeyCode::Enter if self.interactive[self.focus].kind == InteractiveKind::Textarea => {
@@ -690,6 +708,16 @@ impl<Msg: Clone> TuiDriver<Msg> {
         }
         out
     }
+}
+
+/// Whether `key` is Ctrl+C.
+fn is_ctrl_c(key: &KeyEvent) -> bool {
+    key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL)
+}
+
+/// Whether `key` is a Ctrl chord (Ctrl without Alt). Ctrl+Alt is excluded so AltGr still types.
+fn is_ctrl_chord(key: &KeyEvent) -> bool {
+    key.modifiers.contains(KeyModifiers::CONTROL) && !key.modifiers.contains(KeyModifiers::ALT)
 }
 
 /// The terminal key as the portable [`UiKeyEvent`] that `on_keydown` handlers receive. Names follow
@@ -746,6 +774,9 @@ pub fn run_with<Msg: Clone + 'static>(
     auto_optimize: bool,
 ) -> Result<()> {
     enable_raw_mode().context("enable_raw_mode")?;
+    // Restores the terminal on every exit path, including `?` errors and panics. Without it, a
+    // failure here leaves the shell in raw mode on the alternate screen.
+    let _restore = TerminalRestore;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen).context("enter alternate screen")?;
 
@@ -787,9 +818,17 @@ pub fn run_with<Msg: Clone + 'static>(
         }
     }
 
-    disable_raw_mode().context("disable_raw_mode")?;
-    execute!(io::stdout(), LeaveAlternateScreen).context("leave alternate screen")?;
     Ok(())
+}
+
+/// Puts the terminal back as it was when dropped: raw mode off, alternate screen left.
+struct TerminalRestore;
+
+impl Drop for TerminalRestore {
+    fn drop(&mut self) {
+        let _ = disable_raw_mode();
+        let _ = execute!(io::stdout(), LeaveAlternateScreen);
+    }
 }
 
 /// Flattens a `ratatui` buffer into a single string (one line per row) for
@@ -1054,6 +1093,94 @@ mod tests {
             !s.contains("row 99"),
             "far rows should be virtualized out of the visible buffer: {s}"
         );
+    }
+
+    #[test]
+    fn list_of_containers_renders_their_text_and_buttons() {
+        let ui: UITree<Msg> = UITree::container(|c| {
+            c.list(|l: &mut ContainerBuilder<Msg>| {
+                for name in ["alpha", "beta"] {
+                    l.container(|row: &mut ContainerBuilder<Msg>| {
+                        row.text(name);
+                        row.button("Open").on_click(Msg::Increment);
+                    });
+                }
+            });
+        });
+        let s = buffer_to_string(&render_to_buffer(&ui, 40, 10));
+        assert!(
+            s.contains("alpha"),
+            "container item text should render: {s}"
+        );
+        assert!(
+            s.contains("[ Open ]"),
+            "container item button should render: {s}"
+        );
+        assert!(s.contains("beta"), "second item should render: {s}");
+    }
+
+    #[test]
+    fn scrolled_list_starts_its_first_visible_item_at_the_top() {
+        // Scrolled to row 50 with 7 visible rows inside the border: no padding
+        // rows may push the window down, so row 50 is the first row under the top border.
+        let ui: UITree<Msg> = UITree::container(|c| {
+            c.list(|l: &mut ContainerBuilder<Msg>| {
+                for i in 0..100 {
+                    l.text(format!("row {i}"));
+                }
+            })
+            .virtual_scroll(VirtualScroll {
+                item_height: 1.0,
+                viewport_height: 7.0,
+                scroll_offset: 50.0,
+                overscan: 0,
+            });
+        });
+        let s = buffer_to_string(&render_to_buffer(&ui, 40, 9));
+        let lines: Vec<&str> = s.lines().collect();
+        assert!(
+            lines[1].contains("row 50"),
+            "first visible row at the top: {s}"
+        );
+        assert!(
+            !s.contains("row 0"),
+            "rows before the window are not drawn: {s}"
+        );
+    }
+
+    #[test]
+    fn app_clearing_a_field_drops_the_stale_draft() {
+        let build = |value: &str| -> UITree<Msg> {
+            UITree::container(|c| {
+                c.input(value).on_input(Msg::Input);
+            })
+        };
+        let mut driver = TuiDriver::new(&build(""));
+        driver.refresh(&mut build(""));
+        for ch in ['a', 'b', 'c'] {
+            driver.on_key(key_of(KeyCode::Char(ch)));
+        }
+        // The app ignores on_input, so the value is unchanged and the draft stays.
+        driver.refresh(&mut build(""));
+        assert_eq!(
+            driver.inputs().values().next().map(String::as_str),
+            Some("abc")
+        );
+        // The app now sets the field to a new value: the draft must not win over it.
+        driver.refresh(&mut build("reset"));
+        assert!(driver.inputs().is_empty(), "stale draft should be dropped");
+    }
+
+    #[test]
+    fn ctrl_c_quits_and_is_not_typed_into_a_field() {
+        let ui: UITree<Msg> = UITree::container(|c| {
+            c.input("").on_input(Msg::Input);
+        });
+        let mut driver = TuiDriver::new(&ui);
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert!(driver.on_key(ctrl_c).is_empty());
+        assert!(driver.quit(), "Ctrl+C should request quit");
+        assert!(driver.inputs().is_empty(), "Ctrl+C must not type a c");
     }
 
     #[test]

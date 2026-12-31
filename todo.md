@@ -411,9 +411,10 @@ Source: 2026-12-31 platform review (plan: `C:\Users\phill\.claude\plans\review-p
 - [ ] Run the `reconcile_patches` and existing `tests/*.rs` browser suites in CI or locally once `msedgedriver` (matching Edge 159) is installed; confirm the new tests fail on the pre-fix code
 - [x] B8: default WASM shell imported `/app.wasm` directly, which browsers reject. `wasm_path` now names the `wasm-bindgen` JS glue module (default `/app.js`); the glue loads the `.wasm` beside it. Tests assert the shell imports the glue and never a `.wasm` (`crates/tpt-appfront-server/src/router.rs`)
 - [x] B9: `ingest` emitted comma-separated attributes, unescaped values, `<DataGrid />` without its required props, and mixed content `view!` rejects. Output now uses space-separated `{:?}`-escaped literals, maps `table` to `Container` and `img` to `Image`, and wraps mixed text in `Text`. Unit tests in `ingest.rs`; `crates/tpt-appfront-core/tests/ingest_snippets_compile.rs` compiles the generated output as `view!`
-- [ ] B10: TUI renders `List` of containers as blank rows (breaks `settings_list`); focused buttons inside lists are invisible (`crates/tpt-appfront-tui/src/lib.rs` `render_node`)
-- [ ] B11: TUI typed text overrides the app's value forever; drop the draft when the tree value changes, as `Scene::visible_value` does (`crates/tpt-appfront-tui/src/lib.rs` `edit_focused`/`inputs`)
-- [ ] B12: TUI scrolled virtual lists show padding blanks; Ctrl+C is typed as `c`; terminal stays in raw mode after an error or panic (add a drop guard in `run_with`)
+- [x] B10: TUI `List` items render as subtrees sized by `item_rows`, so container items show their text and buttons, and focused buttons inside lists are drawn (`crates/tpt-appfront-tui/src/lib.rs`). Tests: `list_of_containers_renders_their_text_and_buttons`
+- [x] B11: `TuiDriver::refresh` drops a node's draft, toggle and selection when its tree value changes, as `Scene::visible_value` does. Test: `app_clearing_a_field_drops_the_stale_draft`
+- [x] B12: a scrolled `List`/`DataGrid` draws only its window, with no padding rows; Ctrl+C quits and no longer types `c`; `TerminalRestore` leaves raw mode and the alternate screen on error and panic. Tests: `scrolled_list_starts_its_first_visible_item_at_the_top`, `ctrl_c_quits_and_is_not_typed_into_a_field`
+- [ ] Follow-up (B12): the raw-mode restore guard and Ctrl+C handling are not yet exercised in a real terminal; check them under `counter-tui` on Windows and a Unix TTY
 
 ### 25b — Security and correctness (Stage B)
 - [ ] Server: `/` varies by User-Agent but sends `Cache-Control: public` without `Vary: User-Agent`; a shared cache can serve bot JSON to people (`router/caching.rs`, `router/handlers.rs`)
