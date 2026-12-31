@@ -323,6 +323,9 @@ mod tests {
     #[test]
     fn heading_text_stays_inline() {
         let (out, _) = run("<body><h1>Hello</h1></body>");
-        assert!(out.contains(r#"<Heading level={1u8}>"Hello"</Heading>"#), "{out}");
+        assert!(
+            out.contains(r#"<Heading level={1u8}>"Hello"</Heading>"#),
+            "{out}"
+        );
     }
 }
