@@ -134,8 +134,8 @@ fn normal_browser_gets_wasm_shell() {
     assert_eq!(resp.status(), 200);
     let body = resp.body_mut().read_to_string().unwrap();
     assert!(
-        body.contains("import init from '/app.wasm'"),
-        "should contain WASM loader"
+        body.contains("import init from '/app.js'") && !body.contains("from '/app.wasm'"),
+        "should load the wasm-bindgen JS glue, not the .wasm file directly"
     );
     assert!(
         !body.contains("data-appfront-id"),
