@@ -58,20 +58,29 @@ impl FormState {
             .clone()
     }
 
-    /// Registers a validator for `name`, run against every new value passed
-    /// to [`FormState::set`]. `f` returns `Some(message)` to reject the value
-    /// (recorded, but the value is still stored — callers can still see what
-    /// the user typed) or `None` when it's valid.
+    /// Registers a validator for `name`. It runs now against the field's current
+    /// value, and again against every new value passed to [`FormState::set`].
+    /// `f` returns `Some(message)` to reject the value (recorded, but the value
+    /// is still stored, so callers can still see what the user typed) or `None`
+    /// when it's valid.
     pub fn validate(&self, name: &str, f: impl Fn(&str) -> Option<String> + 'static) {
-        self.fields
-            .borrow_mut()
-            .entry(name.to_string())
-            .or_insert_with(|| StringField {
-                value: Signal::new(String::new()),
-                error: Signal::new(None),
-                validator: None,
-            })
-            .validator = Some(Rc::new(f));
+        let f: Rc<FieldValidator> = Rc::new(f);
+        let (value, error) = {
+            let mut fields = self.fields.borrow_mut();
+            let field = fields
+                .entry(name.to_string())
+                .or_insert_with(|| StringField {
+                    value: Signal::new(String::new()),
+                    error: Signal::new(None),
+                    validator: None,
+                });
+            field.validator = Some(Rc::clone(&f));
+            (field.value.clone(), field.error.clone())
+        };
+        // Check the current value now, so a default that was never passed to
+        // `set` is validated too. Done after the borrow ends, in case a
+        // reactive effect reads this form.
+        error.set(f(&value.get()));
     }
 
     /// Sets `name`'s value (creating the field with an empty default if this
@@ -156,6 +165,19 @@ mod tests {
         form.set("email", "b@example.com");
         assert_eq!(email.get(), "b@example.com");
         assert_eq!(form.field("email", "unused").get(), "b@example.com");
+    }
+
+    #[test]
+    fn validator_checks_a_default_value_when_registered() {
+        let form = FormState::new();
+        form.field("age", "abc");
+        form.validate("age", |v| {
+            v.parse::<u32>()
+                .is_err()
+                .then(|| "must be a number".to_string())
+        });
+        assert_eq!(form.error("age").as_deref(), Some("must be a number"));
+        assert!(!form.is_valid());
     }
 
     #[test]

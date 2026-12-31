@@ -63,18 +63,15 @@ form.set("email", value);
 - `error(name)` returns the last recorded message for that field.
 - `is_valid()` is true when no field has a recorded error.
 
-**A field's default value is not validated.** `validate` only runs inside `set`. For example, this
-form reports `is_valid() == true` even though the default is not a number:
+`validate` also checks the field's current value when you register the rule, so a default such as
+`""` or `"abc"` is validated straight away.
 
 ```rust,ignore
 let form = FormState::new();
 form.field("age", "abc");
 form.validate("age", |v| v.parse::<u32>().is_err().then(|| "must be a number".to_string()));
-assert!(form.is_valid()); // true: "abc" was never passed to set
+assert!(!form.is_valid()); // the default fails the rule
 ```
-
-To check the default, call `form.set("age", "abc")` after registering the rule, or check the value
-yourself before you submit.
 
 ## Reading values
 

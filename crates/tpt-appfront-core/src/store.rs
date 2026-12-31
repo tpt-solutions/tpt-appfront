@@ -25,6 +25,7 @@
 //! provided impl (`WebStorage`) is gated behind `target_arch = "wasm32"`, so
 //! `appfront-core` keeps building natively.
 
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 use crate::signal::{create_effect, EffectHandle, Signal};
@@ -53,6 +54,27 @@ struct StoreInner<S> {
     history: std::cell::RefCell<Option<HistoryBuf<S>>>,
     /// Optional persistence binding, when enabled.
     persistence: std::cell::RefCell<Option<Box<dyn Persistence<S>>>>,
+    /// State changes requested while a notification was running.
+    pending: std::cell::RefCell<VecDeque<Op<S>>>,
+    /// True while a change is being applied and its subscribers are running.
+    busy: std::cell::Cell<bool>,
+}
+
+impl<S> Clone for Store<S> {
+    /// Clones the handle. Every clone shares the same state and subscribers.
+    fn clone(&self) -> Self {
+        Store {
+            state: self.state.clone(),
+            inner: Rc::clone(&self.inner),
+        }
+    }
+}
+
+/// A change to the store, applied in order by [`Store::apply`].
+enum Op<S> {
+    Commit(S),
+    Undo,
+    Redo,
 }
 
 struct HistoryBuf<S> {
@@ -72,6 +94,8 @@ impl<S: Clone + 'static> Store<S> {
                 subscribers: SubscriberList::default(),
                 history: std::cell::RefCell::new(None),
                 persistence: std::cell::RefCell::new(None),
+                pending: std::cell::RefCell::new(VecDeque::new()),
+                busy: std::cell::Cell::new(false),
             }),
         }
     }
@@ -110,35 +134,89 @@ impl<S: Clone + 'static> Store<S> {
 
     /// Replaces the state with `next`, notifying subscribers and recording the
     /// previous state in the time-travel history (if enabled).
+    ///
+    /// Called from inside a subscriber or an effect, the change is queued and
+    /// applied after the current notification finishes, in call order.
     pub fn set(&self, next: S) {
-        self.commit(next);
+        self.apply(Op::Commit(next));
     }
 
     /// Applies `f` to the current state and commits the result.
     pub fn update(&self, f: impl FnOnce(&S) -> S) {
         let next = f(&self.state.get());
-        self.commit(next);
+        self.apply(Op::Commit(next));
     }
 
-    fn commit(&self, next: S) {
-        // Record the *new* state into history so `past[cursor]` is always the
-        // current state; `undo` moves the cursor back, `redo` moves it forward.
-        if let Some(hist) = self.inner.history.borrow_mut().as_mut() {
-            hist.past.truncate(hist.cursor + 1);
-            hist.past.push(next.clone());
-            if hist.past.len() > hist.limit {
-                hist.past.remove(0);
-            }
-            hist.cursor = hist.past.len() - 1;
+    /// Runs `op` now, or queues it when a notification is already in progress.
+    /// The queue is drained before the outermost call returns, so callers outside
+    /// a notification still see the change immediately.
+    fn apply(&self, op: Op<S>) {
+        if self.inner.busy.get() {
+            self.inner.pending.borrow_mut().push_back(op);
+            return;
         }
-        self.state.set(next);
-        self.notify();
+        self.run(op);
+        loop {
+            let next = self.inner.pending.borrow_mut().pop_front();
+            match next {
+                Some(op) => self.run(op),
+                None => break,
+            }
+        }
+    }
+
+    fn run(&self, op: Op<S>) {
+        self.inner.busy.set(true);
+        let next = match op {
+            Op::Commit(next) => {
+                // Record the *new* state into history so `past[cursor]` is always
+                // the current state.
+                if let Some(hist) = self.inner.history.borrow_mut().as_mut() {
+                    hist.past.truncate(hist.cursor + 1);
+                    hist.past.push(next.clone());
+                    if hist.past.len() > hist.limit {
+                        hist.past.remove(0);
+                    }
+                    hist.cursor = hist.past.len() - 1;
+                }
+                Some(next)
+            }
+            // Undo and redo move the cursor and do not record a new entry.
+            Op::Undo => {
+                let mut hist = self.inner.history.borrow_mut();
+                match hist.as_mut() {
+                    Some(h) if h.cursor > 0 => {
+                        h.cursor -= 1;
+                        Some(h.past[h.cursor].clone())
+                    }
+                    _ => None,
+                }
+            }
+            Op::Redo => {
+                let mut hist = self.inner.history.borrow_mut();
+                match hist.as_mut() {
+                    Some(h) if h.cursor + 1 < h.past.len() => {
+                        h.cursor += 1;
+                        Some(h.past[h.cursor].clone())
+                    }
+                    _ => None,
+                }
+            }
+        };
+        if let Some(next) = next {
+            self.state.set(next);
+            self.notify();
+        }
+        self.inner.busy.set(false);
     }
 
     fn notify(&self) {
-        let subs = self.inner.subscribers.borrow();
         let s = self.state.get();
-        for sub in subs.iter() {
+        // Snapshot the list so a subscriber can subscribe or unsubscribe without
+        // touching a borrowed list. A subscription dropped during this round may
+        // still receive this one change.
+        let subs = self.inner.subscribers.borrow().clone();
+        for sub in subs {
             sub(&s);
         }
         if let Some(p) = self.inner.persistence.borrow().as_ref() {
@@ -180,43 +258,12 @@ impl<S: Clone + 'static> Store<S> {
     /// Rewinds to the previous committed state (time-travel). No-op when there
     /// is nothing to undo.
     pub fn undo(&self) {
-        let mut hist = self.inner.history.borrow_mut();
-        if let Some(h) = hist.as_mut() {
-            if h.cursor > 0 {
-                h.cursor -= 1;
-                let prev = h.past[h.cursor].clone();
-                drop(hist);
-                self.state.set(prev);
-                self.notify_without_history();
-            }
-        }
+        self.apply(Op::Undo);
     }
 
     /// Replays the next (previously undone) state. No-op when nothing to redo.
     pub fn redo(&self) {
-        let mut hist = self.inner.history.borrow_mut();
-        if let Some(h) = hist.as_mut() {
-            if h.cursor + 1 < h.past.len() {
-                h.cursor += 1;
-                let next = h.past[h.cursor].clone();
-                drop(hist);
-                self.state.set(next);
-                self.notify_without_history();
-            }
-        }
-    }
-
-    /// Notifies subscribers/persistence without recording into history (used by
-    /// undo/redo, which *move the cursor* rather than commit a new state).
-    fn notify_without_history(&self) {
-        let subs = self.inner.subscribers.borrow();
-        let s = self.state.get();
-        for sub in subs.iter() {
-            sub(&s);
-        }
-        if let Some(p) = self.inner.persistence.borrow().as_ref() {
-            p.save(&s);
-        }
+        self.apply(Op::Redo);
     }
 
     /// Flushes the current state to the persistence backend immediately (the
@@ -302,6 +349,73 @@ pub fn instrument_store<S: Clone + 'static>(store: &Store<S>, label: &str) -> Ef
     create_effect(move || {
         let _ = sig.get();
     })
+}
+
+#[cfg(test)]
+mod reentrancy_tests {
+    use super::*;
+
+    #[test]
+    fn subscriber_can_subscribe_and_unsubscribe_without_panicking() {
+        let store = Store::new(1);
+        let store2 = store.clone();
+        let late_hits = Rc::new(std::cell::Cell::new(0));
+        let late_hits2 = late_hits.clone();
+        type Slot = Rc<std::cell::RefCell<Option<StoreSubscription<i32>>>>;
+        let late: Slot = Rc::default();
+        let late2 = late.clone();
+        let _sub = store.subscribe(move |_| {
+            // Subscribe and unsubscribe while notifications are running.
+            let s = store2.subscribe({
+                let late_hits = late_hits2.clone();
+                move |_| late_hits.set(late_hits.get() + 1)
+            });
+            *late2.borrow_mut() = Some(s);
+            late2.borrow_mut().take();
+        });
+        store.set(2);
+        assert_eq!(store.get(), 2);
+        // The subscription created during the first round is dropped at once, so
+        // it never runs for later changes.
+        store.set(3);
+        assert_eq!(late_hits.get(), 0);
+    }
+
+    #[test]
+    fn set_from_a_subscriber_is_applied_after_the_current_round_in_order() {
+        let store = Store::new(0);
+        let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen2 = seen.clone();
+        let writer = store.clone();
+        let _sub = store.subscribe(move |&v: &i32| {
+            seen2.borrow_mut().push(v);
+            if v == 1 {
+                writer.set(10);
+                writer.set(20);
+            }
+        });
+        store.set(1);
+        assert_eq!(store.get(), 20);
+        assert_eq!(*seen.borrow(), vec![1, 10, 20]);
+    }
+
+    #[test]
+    fn undo_from_a_subscriber_is_queued_and_keeps_history_consistent() {
+        let store = Store::new(0).with_time_travel(10);
+        let writer = store.clone();
+        let undone = Rc::new(std::cell::Cell::new(false));
+        let _sub = store.subscribe(move |&v: &i32| {
+            if v == 2 && !undone.replace(true) {
+                writer.undo();
+            }
+        });
+        store.set(1);
+        store.set(2);
+        assert_eq!(store.get(), 1, "the queued undo ran after the commit of 2");
+        assert!(store.can_redo());
+        store.redo();
+        assert_eq!(store.get(), 2);
+    }
 }
 
 #[cfg(test)]

@@ -39,8 +39,9 @@ This is for code that is not part of the reactive tree, such as logging, analyti
 to a webview. The returned `StoreSubscription` unsubscribes when it is dropped, so keep it alive for as
 long as you need the callback.
 
-Do not subscribe, unsubscribe, or write to the store from inside a subscriber. Subscribers run while
-the store holds its subscriber list, so a nested change can panic on a `RefCell` borrow.
+A subscriber can subscribe, unsubscribe, and write to the store. Writes made during a notification
+are queued and applied in call order after the current notification finishes. A subscription
+dropped during a notification may still receive that one change.
 
 ## Time travel
 
