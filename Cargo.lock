@@ -4439,7 +4439,8 @@ dependencies = [
 [[package]]
 name = "tpt-window"
 version = "0.1.0"
-source = "git+https://github.com/tpt-solutions/tpt-window?rev=bf62eb1743356613b1c6a5452d5f6769729b0332#bf62eb1743356613b1c6a5452d5f6769729b0332"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e19d3455d21bc815d63bfe0e1c9e8e790efa765937d652807e97aa148fe17466"
 dependencies = [
  "raw-window-handle",
  "tpt-window-core",
@@ -4453,7 +4454,8 @@ dependencies = [
 [[package]]
 name = "tpt-window-core"
 version = "0.1.0"
-source = "git+https://github.com/tpt-solutions/tpt-window?rev=bf62eb1743356613b1c6a5452d5f6769729b0332#bf62eb1743356613b1c6a5452d5f6769729b0332"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c543b89721c64068ff8955cb10caf6f2cab3b7fee68a20615eb0f685e433b52"
 dependencies = [
  "raw-window-handle",
  "web-time",
@@ -4462,7 +4464,8 @@ dependencies = [
 [[package]]
 name = "tpt-window-sys-cocoa"
 version = "0.1.0"
-source = "git+https://github.com/tpt-solutions/tpt-window?rev=bf62eb1743356613b1c6a5452d5f6769729b0332#bf62eb1743356613b1c6a5452d5f6769729b0332"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee748908b7b85886958ea9bdd34562f4751c0ef674e7dbdd368cad8df334f266"
 dependencies = [
  "objc2",
  "objc2-app-kit",
@@ -4476,7 +4479,8 @@ dependencies = [
 [[package]]
 name = "tpt-window-sys-wasm"
 version = "0.1.0"
-source = "git+https://github.com/tpt-solutions/tpt-window?rev=bf62eb1743356613b1c6a5452d5f6769729b0332#bf62eb1743356613b1c6a5452d5f6769729b0332"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "49d6c69457fc31610bd2883428c50a5fbb409440244cd20449987b43998b0ba0"
 dependencies = [
  "js-sys",
  "raw-window-handle",
@@ -4488,7 +4492,8 @@ dependencies = [
 [[package]]
 name = "tpt-window-sys-wayland"
 version = "0.1.0"
-source = "git+https://github.com/tpt-solutions/tpt-window?rev=bf62eb1743356613b1c6a5452d5f6769729b0332#bf62eb1743356613b1c6a5452d5f6769729b0332"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "565acf406af76bf688bd1cf283052a63ae7cfe3e5a14586e71e520c3ca6f05ba"
 dependencies = [
  "raw-window-handle",
  "smithay-client-toolkit",
@@ -4499,7 +4504,8 @@ dependencies = [
 [[package]]
 name = "tpt-window-sys-win32"
 version = "0.1.0"
-source = "git+https://github.com/tpt-solutions/tpt-window?rev=bf62eb1743356613b1c6a5452d5f6769729b0332#bf62eb1743356613b1c6a5452d5f6769729b0332"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eec0de57b3700b5cdb00363847665e1972d250d124102f51278328cc802cd1ec"
 dependencies = [
  "raw-window-handle",
  "tpt-window-core",
@@ -4509,7 +4515,8 @@ dependencies = [
 [[package]]
 name = "tpt-window-sys-x11"
 version = "0.1.0"
-source = "git+https://github.com/tpt-solutions/tpt-window?rev=bf62eb1743356613b1c6a5452d5f6769729b0332#bf62eb1743356613b1c6a5452d5f6769729b0332"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68a68b98a393c8ec78da2fd28b0b5e565b5918c32167a99747a5a7c4d06521cc"
 dependencies = [
  "libc",
  "raw-window-handle",
