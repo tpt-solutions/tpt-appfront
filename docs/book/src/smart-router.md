@@ -64,9 +64,9 @@ Any other path is served from `static_dir`.
 - `enable_hydration(true)` serves the hydration page described in [Hydration and islands](hydration.md),
   with the state from `signals(...)`. Without it, a browser gets the plain WebAssembly shell.
 - `on_command` sets the handler for `POST /command`. Without it, the route answers `501`.
-- `allowed_actions([...])` restricts which actions `POST /command` accepts. **If you never call it,
-  every action is accepted.** Calling it with an empty list rejects every action. Always list the
-  actions your app supports.
+- `allowed_actions([...])` lists the actions `POST /command` accepts. **It is required.** Without it,
+  every action is refused with `403`, so no command reaches your handler. List only the actions your
+  app supports.
 - `csrf(enabled)` is on by default. See the CSRF note below.
 - `auth_hook(|headers| ...)` runs before the command handler. Return `false` to answer `401`.
 - `rate_limit` applies to `POST /command`. The default is 5 requests per second with a burst of 10.
@@ -90,7 +90,7 @@ Each request goes through these checks, in order. The first failure ends the req
 5. CSRF token, when `csrf` is on. Failure returns `403`.
 6. `auth_hook`, when set. Failure returns `401`.
 7. The `action` must not be empty. Empty returns `400`.
-8. `allowed_actions`, when set. An action outside the list returns `403`.
+8. `allowed_actions`. An action outside the list, or any action when no list is set, returns `403`.
 9. The command handler. No handler returns `501`. Otherwise its response is returned with `200`.
 
 The handler receives a `Command` with the `action` and `params`, and returns a `CommandResponse`:

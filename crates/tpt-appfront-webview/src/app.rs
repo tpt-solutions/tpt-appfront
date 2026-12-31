@@ -192,9 +192,12 @@ impl AppBuilder {
         self
     }
 
-    /// Merges standard built-in capabilities (dialog/notify/clipboard/media/
-    /// secret) into the ACL so the built-in actions resolve. Call after
-    /// [`AppBuilder::with_acl`] if you want them alongside custom grants.
+    /// Merges standard built-in capabilities (dialog/notify/clipboard/media)
+    /// into the ACL so those built-in actions resolve. Secret actions
+    /// (`secret.get`/`set`/`delete`) are deliberately not included: grant them
+    /// explicitly, with a `key` parameter, so the page can only reach the
+    /// secrets you choose. Call after [`AppBuilder::with_acl`] if you want
+    /// these alongside custom grants.
     pub fn with_builtin_capabilities(mut self) -> Self {
         let mut caps = self.acl.capabilities;
         caps.extend(dialog_capabilities());
