@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (breaking)
+- `POST /command` is default deny. Without `SmartRouterBuilder::allowed_actions(...)`, every action is refused with `403`. Previously an unset allowlist accepted every action. Add the actions your app supports to the allowlist.
+- Rate limiting for `POST /command` is per client IP, as the code always did. The doc comment that said otherwise was wrong.
+
 ## [0.2.0] - 2026-11-28
 
 ### Changed (breaking)

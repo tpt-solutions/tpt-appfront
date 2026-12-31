@@ -54,8 +54,9 @@ pub struct SmartRouter<Msg> {
     /// responds `501 Not Implemented` — the endpoint exists but is inert
     /// until the app wires up a handler.
     pub command_handler: Option<std::sync::Arc<CommandHandler>>,
-    /// If set, `POST /command` rejects any `action` not in this list with
-    /// `403 Forbidden` before invoking `command_handler`.
+    /// The `POST /command` allowlist. `None` (the default) denies every action
+    /// with `403 Forbidden`; set it with [`SmartRouterBuilder::allowed_actions`].
+    /// A listed action that is not in the list is also rejected with `403`.
     pub allowed_actions: Option<Vec<String>>,
     /// Rate limit applied to `POST /command`. Always on; defaults to
     /// [`RateLimitConfig::default`] if not overridden via
@@ -221,8 +222,9 @@ impl<Msg> SmartRouterBuilder<Msg> {
         self
     }
 
-    /// Restrict `POST /command` to only these `action` names. Any other
-    /// action is rejected with `403` before `command_handler` runs.
+    /// Permit only these `action` names on `POST /command`. Any other action is
+    /// rejected with `403` before `command_handler` runs. If this is never
+    /// called, every action is rejected (default deny).
     pub fn allowed_actions(mut self, actions: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.allowed_actions = Some(actions.into_iter().map(Into::into).collect());
         self
@@ -609,7 +611,10 @@ mod tests {
         use http::{Request, StatusCode};
         use http_body_util::Full;
 
-        let app = build_router(test_router());
+        let router = SmartRouterBuilder::new(UITree::<Msg>::container(|_| {}))
+            .allowed_actions(["greet"])
+            .build();
+        let app = build_router(router);
         let req = Request::builder()
             .method("POST")
             .uri("/command")
@@ -619,6 +624,27 @@ mod tests {
             .unwrap();
         let resp = app.handle(req).await;
         assert_eq!(resp.status(), StatusCode::NOT_IMPLEMENTED);
+    }
+
+    #[tokio::test]
+    async fn command_without_allowlist_is_forbidden() {
+        use http::{Request, StatusCode};
+        use http_body_util::Full;
+
+        // A handler is configured, but no allowlist: default deny.
+        let router = SmartRouterBuilder::new(UITree::<Msg>::container(|_| {}))
+            .on_command(|_cmd| CommandResponse::ok("should not run"))
+            .build();
+        let app = build_router(router);
+        let req = Request::builder()
+            .method("POST")
+            .uri("/command")
+            .header("content-type", "application/json")
+            .extension(test_connect_info())
+            .body(Full::from(r#"{"action":"greet"}"#))
+            .unwrap();
+        let resp = app.handle(req).await;
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]
@@ -724,6 +750,7 @@ mod tests {
 
         let router = SmartRouterBuilder::new(UITree::<Msg>::container(|_| {}))
             .on_command(|_cmd| CommandResponse::ok("ok"))
+            .allowed_actions(["greet"])
             .rate_limit(RateLimitConfig {
                 per_second: 1,
                 burst: 3,
@@ -759,6 +786,7 @@ mod tests {
 
         let router = SmartRouterBuilder::new(UITree::<Msg>::container(|_| {}))
             .on_command(|_cmd| CommandResponse::ok("ok"))
+            .allowed_actions(["greet"])
             .rate_limit(RateLimitConfig {
                 per_second: 1,
                 burst: 1,

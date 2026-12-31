@@ -193,6 +193,7 @@ fn command_round_trip_over_real_socket() {
 
     let router = SmartRouterBuilder::new(test_ui())
         .on_command(|cmd| CommandResponse::ok(format!("ran {}", cmd.action)))
+        .allowed_actions(["greet"])
         .build();
     let guard = ServerGuard::start_router(router);
     let url = guard.url("/command");

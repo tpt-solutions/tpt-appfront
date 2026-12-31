@@ -53,10 +53,9 @@ impl CommandResponse {
 /// the app's own reactive state and `Msg` dispatch.
 pub type CommandHandler = dyn Fn(Command) -> CommandResponse + Send + Sync;
 
-/// Rate limit applied to `POST /command`. The limit is a single shared bucket
-/// for the whole route (not per-client): this router has no connect-info
-/// plumbing yet, so per-IP limiting isn't available — see
-/// [`crate::SmartRouterBuilder::rate_limit`].
+/// Rate limit applied to `POST /command`. Each client IP gets its own bucket,
+/// keyed on the peer address (or the forwarded address when
+/// `trust_forwarded_for` is set) — see [`crate::SmartRouterBuilder::rate_limit`].
 #[derive(Debug, Clone, Copy)]
 pub struct RateLimitConfig {
     /// Sustained requests per second once the burst allowance is exhausted.

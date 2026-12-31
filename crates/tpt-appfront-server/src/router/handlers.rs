@@ -128,16 +128,23 @@ pub(crate) fn command_response<Msg>(
         );
     }
 
-    if let Some(allowed) = &state.allowed_actions {
-        if !allowed.iter().any(|a| a == &command.action) {
-            return json(
-                StatusCode::FORBIDDEN,
-                &CommandResponse::err(format!(
-                    "action `{}` is not in the configured allowlist",
-                    command.action
-                )),
-            );
-        }
+    // Default deny: without an allowlist no action is permitted.
+    let Some(allowed) = &state.allowed_actions else {
+        return json(
+            StatusCode::FORBIDDEN,
+            &CommandResponse::err(
+                "no action allowlist is configured; call `allowed_actions` to permit actions",
+            ),
+        );
+    };
+    if !allowed.iter().any(|a| a == &command.action) {
+        return json(
+            StatusCode::FORBIDDEN,
+            &CommandResponse::err(format!(
+                "action `{}` is not in the configured allowlist",
+                command.action
+            )),
+        );
     }
 
     match &state.command_handler {

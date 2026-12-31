@@ -51,8 +51,8 @@ Re-exported from `src/lib.rs`:
 `POST /command` takes a JSON `Command`:
 
 - It returns `501` when no `on_command` handler is set.
-- It returns `400` for an empty `action`, and `403` when `allowed_actions` is set and
-  the action is not in it.
+- It returns `400` for an empty `action`, and `403` when the action is not in
+  `allowed_actions`. Without `allowed_actions`, every action is refused.
 - It returns `401` when `auth_hook` returns `false`.
 - Requests that carry the router's CSRF cookie must also send the matching token
   header. Requests without the cookie are not checked, so direct API clients still
@@ -60,7 +60,8 @@ Re-exported from `src/lib.rs`:
 - Bodies are limited to 16 KiB, and requests are rate-limited per peer IP.
 - The route has no CORS headers, so other sites cannot call it from a browser.
 
-Without `allowed_actions`, every action the handler accepts is allowed.
+`allowed_actions` is required. Without it the route is default deny, and no command reaches
+`on_command`.
 
 ## Install
 
