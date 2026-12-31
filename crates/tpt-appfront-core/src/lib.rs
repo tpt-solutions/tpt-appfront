@@ -43,8 +43,10 @@ pub use suspense::Suspense;
 #[macro_export]
 macro_rules! class {
     ($($u:literal),* $(,)?) => {{
-        // Compile-time validation: each literal must be a known utility.
-        $( $crate::styling::class_macro_check($u); )*
+        // Compile-time validation: each literal must be a known utility. The
+        // `const` forces the check to run during compilation, so a typo is a
+        // build error rather than a panic at runtime.
+        $( const _: () = $crate::styling::class_macro_check($u); )*
         let mut __appfront_class = ::std::string::String::new();
         $(
             __appfront_class.push_str("af-u-");
