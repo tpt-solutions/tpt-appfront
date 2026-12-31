@@ -586,7 +586,10 @@ mod tests {
             .filter_map(|v| v.to_str().ok())
             .collect::<Vec<_>>()
             .join(",");
-        assert!(vary.to_ascii_lowercase().contains("user-agent"), "vary: {vary}");
+        assert!(
+            vary.to_ascii_lowercase().contains("user-agent"),
+            "vary: {vary}"
+        );
         let html = body_string(resp).await;
         assert!(
             html.contains(r#"<script type="application/ld+json">"#),

@@ -87,20 +87,38 @@ impl KeyedRateLimiter {
     pub(crate) fn client_key(&self, headers: &HeaderMap, peer: Option<IpAddr>) -> Option<IpAddr> {
         if self.trust_forwarded_for {
             if let Some(ip) = forwarded_ip(headers) {
-                return Some(ip);
+                return Some(bucket_ip(ip));
             }
         }
-        peer
+        peer.map(bucket_ip)
     }
 }
 
+/// The address a client's bucket is keyed on. An IPv6 client gets one bucket per /64, since a
+/// single host usually owns a whole /64 and could otherwise rotate addresses to escape its limit.
+fn bucket_ip(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V4(_) => ip,
+        IpAddr::V6(v6) => {
+            let mut octets = v6.octets();
+            for byte in &mut octets[8..] {
+                *byte = 0;
+            }
+            IpAddr::V6(std::net::Ipv6Addr::from(octets))
+        }
+    }
+}
+
+/// The client address from `X-Forwarded-For`. Each proxy appends the address it received from, so
+/// the rightmost entry is the one the nearest proxy saw. The leftmost entry is whatever the client
+/// sent, so it is spoofable. Falls back to `X-Real-IP`.
 fn forwarded_ip(headers: &HeaderMap) -> Option<IpAddr> {
-    let first_hop = headers
+    let last_hop = headers
         .get("x-forwarded-for")
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(',').next())
+        .and_then(|v| v.rsplit(',').next())
         .map(str::trim);
-    first_hop.and_then(|v| v.parse().ok()).or_else(|| {
+    last_hop.and_then(|v| v.parse().ok()).or_else(|| {
         headers
             .get("x-real-ip")
             .and_then(|v| v.to_str().ok())
@@ -213,7 +231,41 @@ mod tests {
         );
         assert_eq!(
             trusted.client_key(&headers, Some(ip(7))),
+            Some("10.0.0.1".parse().unwrap())
+        );
+    }
+
+    #[test]
+    fn forwarded_for_uses_the_rightmost_hop_not_the_spoofable_first() {
+        let mut headers = HeaderMap::new();
+        // The client sent "1.2.3.4" itself; the proxy appended the address it saw.
+        headers.insert("x-forwarded-for", "1.2.3.4, 203.0.113.9".parse().unwrap());
+        let trusted = KeyedRateLimiter::new(
+            RateLimitConfig {
+                per_second: 1,
+                burst: 1,
+            },
+            true,
+        );
+        assert_eq!(
+            trusted.client_key(&headers, Some(ip(7))),
             Some("203.0.113.9".parse().unwrap())
+        );
+    }
+
+    #[test]
+    fn ipv6_clients_share_a_bucket_per_slash_64() {
+        let l = limiter(1, 1);
+        let a: IpAddr = "2001:db8:1:2::1".parse().unwrap();
+        let b: IpAddr = "2001:db8:1:2:ffff::9".parse().unwrap();
+        let other: IpAddr = "2001:db8:1:3::1".parse().unwrap();
+        assert_eq!(
+            l.client_key(&HeaderMap::new(), Some(a)),
+            l.client_key(&HeaderMap::new(), Some(b))
+        );
+        assert_ne!(
+            l.client_key(&HeaderMap::new(), Some(a)),
+            l.client_key(&HeaderMap::new(), Some(other))
         );
     }
 
