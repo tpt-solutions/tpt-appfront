@@ -360,7 +360,6 @@ where
     use http::Request;
     use hyper::body::Incoming;
     use hyper::service::service_fn;
-    use hyper_util::rt::TokioIo;
 
     let app = build_router(router);
     loop {
@@ -381,14 +380,42 @@ where
                 let app = app.clone();
                 async move { Ok::<_, Infallible>(app.handle(req).await) }
             });
-            if let Err(e) = hyper::server::conn::http1::Builder::new()
-                .serve_connection(TokioIo::new(stream), service)
-                .await
-            {
+            if let Err(e) = http1_connection(stream, service, HEADER_READ_TIMEOUT).await {
                 tracing::debug!(error = %e, "connection ended with an error");
             }
         });
     }
+}
+
+/// How long a client may take to send a request's headers. A connection that trickles its
+/// headers, or sends none, is closed after this, so idle sockets cannot pile up.
+const HEADER_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Serves one HTTP/1 connection with a header-read timeout. hyper needs a timer for that timeout,
+/// so one is always supplied.
+async fn http1_connection<Svc, ResBody>(
+    stream: tokio::net::TcpStream,
+    service: Svc,
+    header_timeout: std::time::Duration,
+) -> hyper::Result<()>
+where
+    Svc: hyper::service::Service<
+            http::Request<hyper::body::Incoming>,
+            Response = http::Response<ResBody>,
+            Error = std::convert::Infallible,
+        > + Send
+        + 'static,
+    Svc::Future: Send + 'static,
+    ResBody: hyper::body::Body + Send + 'static,
+    ResBody::Data: Send,
+    ResBody::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    use hyper_util::rt::{TokioIo, TokioTimer};
+    hyper::server::conn::http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(header_timeout)
+        .serve_connection(TokioIo::new(stream), service)
+        .await
 }
 
 /// Builds the request handler without starting a listener. Useful for tests and
@@ -676,6 +703,62 @@ mod tests {
             .unwrap();
         let resp = app.handle(req).await;
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn panicking_command_handler_answers_500_without_taking_the_server_down() {
+        use http::{Request, StatusCode};
+        use http_body_util::Full;
+
+        let router = SmartRouterBuilder::new(UITree::<Msg>::container(|_| {}))
+            .allowed_actions(["boom"])
+            .on_command(|_cmd| panic!("handler bug"))
+            .build();
+        let app = build_router(router);
+        let req = Request::builder()
+            .method("POST")
+            .uri("/command")
+            .header("content-type", "application/json")
+            .extension(test_connect_info())
+            .body(Full::from(r#"{"action":"boom"}"#))
+            .unwrap();
+        let resp = app.handle(req).await;
+        assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    #[tokio::test]
+    async fn idle_connection_is_closed_when_headers_never_finish() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let service =
+                hyper::service::service_fn(|_req: http::Request<hyper::body::Incoming>| async {
+                    Ok::<_, std::convert::Infallible>(http::Response::new(http_body_util::Empty::<
+                        bytes::Bytes,
+                    >::new(
+                    )))
+                });
+            let _ = super::http1_connection(stream, service, std::time::Duration::from_millis(200))
+                .await;
+        });
+
+        let mut client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        // Send part of the headers, then stop. The server must give up on its own.
+        client
+            .write_all(b"GET / HTTP/1.1\r\nHost: x\r\n")
+            .await
+            .unwrap();
+        let mut rest = Vec::new();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            client.read_to_end(&mut rest),
+        )
+        .await
+        .expect("server should close a connection whose headers never finish")
+        .unwrap();
     }
 
     #[tokio::test]

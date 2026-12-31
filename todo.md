@@ -419,9 +419,9 @@ Source: 2026-12-31 platform review (plan: `C:\Users\phill\.claude\plans\review-p
 ### 25b — Security and correctness (Stage B)
 - [x] Server: cached read routes now send `Vary: User-Agent` with their `Cache-Control: public`, so a shared cache cannot serve bot HTML to people (`router/caching.rs`). Test: `crawler_html_carries_json_ld_and_varies_by_user_agent`
 - [x] Server: with `trust_forwarded_for`, the rightmost `X-Forwarded-For` hop is used (the one the nearest proxy appended), and IPv6 buckets are keyed per /64 (`rate_limit.rs`). Tests: `forwarded_for_uses_the_rightmost_hop_not_the_spoofable_first`, `ipv6_clients_share_a_bucket_per_slash_64`. A configurable trusted-hop count is still open
-- [ ] Server (?): no header-read timeout; add hyper timer and `header_read_timeout` (`router.rs` `serve_listener`)
-- [ ] Server: sync `on_command` runs on a Tokio worker, so the 10 s timeout cannot interrupt it; run it in `spawn_blocking`
-- [ ] PWA: service worker caches error responses cache-first, keeps assets forever under a fixed `cache_name`, and listens for `controllerchange` inside the worker, where it never fires (`pwa.rs` `service_worker`)
+- [x] Server: header-read timeout (10 s) on every HTTP/1 connection via a hyper timer (`router.rs` `http1_connection`). Test: `idle_connection_is_closed_when_headers_never_finish`
+- [x] Server: `on_command` runs on the blocking pool (`spawn_blocking`); a panicking handler answers 500 (`router/handlers.rs` `command_response`). The 10 s request timeout still answers the client, but cannot stop the handler. Test: `panicking_command_handler_answers_500_without_taking_the_server_down`
+- [x] PWA: the worker stores only successful responses; precached assets stay cache-first until `cache_name` changes, and other GETs are network-first; update detection moved to the page (`controllerchange` gated on a prior controller), since the worker cannot observe its own. Tests: `generated_scripts_parse_as_javascript` (runs `node --check`), `service_worker_stores_only_successful_responses`
 - [~] HTML: `href`/`src` drop unsafe schemes (`javascript:`, `data:`, `vbscript:`, whitespace-obfuscated forms) via `is_safe_url`. Tests in `safety_tests`. DOM side still open
 - [x] HTML: Portal `target` is escaped with `esc_attr`
 - [x] HTML: `meta.attrs` render in SSR; event-handler names and unsafe URL values are refused

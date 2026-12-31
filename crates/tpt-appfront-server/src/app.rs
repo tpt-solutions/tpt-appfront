@@ -276,7 +276,7 @@ where
                 );
             }
         };
-        crate::router::handlers::command_response(&self.state, headers, command)
+        crate::router::handlers::command_response(&self.state, headers, command).await
     }
 
     /// Everything else: `GET`/`HEAD` for files under the configured static dir.

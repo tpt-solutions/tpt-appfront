@@ -100,7 +100,7 @@ where
 
 /// `POST /command` after the transport checks (rate limit, body size, JSON).
 /// Applies the CSRF, auth-hook, action-allowlist and handler steps in that order.
-pub(crate) fn command_response<Msg>(
+pub(crate) async fn command_response<Msg>(
     state: &Arc<SmartRouter<Msg>>,
     headers: &HeaderMap,
     command: Command,
@@ -148,7 +148,19 @@ pub(crate) fn command_response<Msg>(
     }
 
     match &state.command_handler {
-        Some(handler) => json(StatusCode::OK, &handler(command)),
+        Some(handler) => {
+            // The handler is ordinary blocking code, so it runs on the blocking pool and cannot
+            // hold up the async workers. The request timeout still answers the client if the
+            // handler is slow, but it cannot stop the handler, which finishes in the background.
+            let handler = Arc::clone(handler);
+            match tokio::task::spawn_blocking(move || handler(command)).await {
+                Ok(response) => json(StatusCode::OK, &response),
+                Err(_) => json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &CommandResponse::err("the command handler panicked"),
+                ),
+            }
+        }
         None => json(
             StatusCode::NOT_IMPLEMENTED,
             &CommandResponse::err("this router has no `on_command` handler configured"),
@@ -263,7 +275,7 @@ fn inject_pwa<Msg>(mut page: String, state: &Arc<SmartRouter<Msg>>, nonce: &str)
             &format!(
                 "\n    {}\n    {}",
                 registration_script(cfg, nonce),
-                update_available_script(nonce),
+                update_available_script(nonce, cfg.update_available_prompt),
             ),
         );
     }
