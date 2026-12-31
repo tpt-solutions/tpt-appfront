@@ -205,22 +205,11 @@ where
                 let h = container.client_height() as f32;
                 apply_auto_virtual_scroll(&mut view, h);
             }
-            let _: Result<(), wasm_bindgen::JsValue> = (|| {
-                let existing = container.first_child();
-                match existing {
-                    Some(node) if kind_matches_dom(&node, &view) => {
-                        reconcile_into_container(&document, &container, &dispatch, &view)
-                    }
-                    _ => {
-                        while let Some(child) = container.first_child() {
-                            container.remove_child(&child)?;
-                        }
-                        let node = render_node(&document, &view, &dispatch)?;
-                        let _ = container.append_child(&node);
-                        Ok(())
-                    }
-                }
-            })();
+            // Every route change reconciles against the mounted record, which is stored on the
+            // first mount too (B6). Errors are logged rather than dropped.
+            if let Err(e) = reconcile_into_container(&document, &container, &dispatch, &view) {
+                web_sys::console::error_1(&e);
+            }
         }
     };
 
@@ -277,32 +266,27 @@ fn reconcile_into_container<Msg>(
 where
     Msg: Clone + 'static,
 {
-    match take_mounted_record(container) {
-        Some(mut mounted) if kind_matches_dom(&mounted.node, new_ui) => {
-            reconcile_node(document, dispatch, &mut mounted, new_ui)?;
+    if let Some(mut mounted) = take_mounted_record(container) {
+        if kind_matches_dom(&mounted.node, new_ui)
+            && reconcile_node(document, dispatch, &mut mounted, new_ui).is_ok()
+        {
             store_mounted_record(container, mounted);
-            Ok(())
+            return Ok(());
         }
-        Some(mounted) => {
-            // Root kind changed: unmount the old subtree, mount the new one.
-            // Same fix as `MountedRoot::unmount` — `container` is
-            // `mounted.node`'s actual parent (it was `container.append_child`ed
-            // directly), not `container`'s own parent.
-            mounted.unmount();
-            let _ = container.remove_child(&mounted.node);
-            let node = render_node(document, new_ui, dispatch)?;
-            container.append_child(&node)?;
-            Ok(())
-        }
-        None => {
-            while let Some(child) = container.first_child() {
-                container.remove_child(&child)?;
-            }
-            let node = render_node(document, new_ui, dispatch)?;
-            container.append_child(&node)?;
-            Ok(())
-        }
+        // The root kind changed, or an in-place patch was refused. Replace the subtree. A
+        // refused patch may have half-applied, so discard it entirely. `container` is the
+        // node's parent (it was `append_child`ed directly).
+        mounted.unmount();
+        let _ = container.remove_child(&mounted.node);
     }
+    while let Some(child) = container.first_child() {
+        container.remove_child(&child)?;
+    }
+    let node = render_node(document, new_ui, dispatch)?;
+    let record = record_mount_tree(new_ui, &node);
+    container.append_child(&node)?;
+    store_mounted_record(container, record);
+    Ok(())
 }
 
 // Stashes a [`MountedNode`] record on the container element via a module-local
@@ -805,11 +789,15 @@ where
                     }
                 }
                 NodeKind::Textarea { value } => {
-                    if el.text_content().as_deref() != Some(value) {
-                        el.set_text_content(Some(value));
+                    // Compare the live value, not the text content: after the user types, the
+                    // text content (the default value) no longer matches what is shown (B5).
+                    if let Some(area) = el.dyn_ref::<web_sys::HtmlTextAreaElement>() {
+                        if area.value() != *value {
+                            area.set_value(value);
+                        }
                     }
                 }
-                NodeKind::Checkbox { checked, .. } => {
+                NodeKind::Checkbox { label, checked } => {
                     if let Some(input_el) = el
                         .query_selector("input[type=checkbox]")
                         .ok()
@@ -820,15 +808,45 @@ where
                             input_el.set_checked(*checked);
                         }
                     }
+                    if let Some(span) = el.query_selector("span").ok().flatten() {
+                        if span.text_content().as_deref() != Some(label) {
+                            span.set_text_content(Some(label));
+                        }
+                    }
                 }
-                NodeKind::Select { selected, .. } => {
+                NodeKind::Select { options, selected } => {
                     if let Some(select_el) = el.dyn_ref::<web_sys::HtmlSelectElement>() {
+                        if !option_list_matches(el, options) {
+                            rebuild_options(document, el, options)?;
+                        }
                         if select_el.value().as_str() != selected.as_str() {
                             select_el.set_value(selected);
                         }
                     }
                 }
-                NodeKind::Radio { selected, .. } => {
+                NodeKind::Radio {
+                    name,
+                    options,
+                    selected,
+                } => {
+                    // A change in the option set cannot be patched in place: fail, and the caller
+                    // replaces the subtree (B4).
+                    if !radio_options_match(el, name, options) {
+                        return Err(wasm_bindgen::JsValue::from_str(
+                            "radio options changed; full replace required",
+                        ));
+                    }
+                    let items = el.children();
+                    for (i, (_, label)) in options.iter().enumerate() {
+                        if let Some(span) = items
+                            .item(i as u32)
+                            .and_then(|item| item.query_selector("span").ok().flatten())
+                        {
+                            if span.text_content().as_deref() != Some(label) {
+                                span.set_text_content(Some(label));
+                            }
+                        }
+                    }
                     if let Some(input_el) = el
                         .query_selector(&format!("input[type=radio][value=\"{}\"]", selected))
                         .ok()
@@ -846,7 +864,36 @@ where
                         &mut mounted.children,
                         columns,
                         rows,
+                        new_ui.meta.virtual_scroll,
                     )?;
+                }
+                NodeKind::Image { src, alt } => {
+                    // Changed image source or alternative text is patched in place (B4).
+                    sync_attribute(el, "src", Some(src.as_str()));
+                    sync_attribute(el, "alt", Some(alt.as_str()));
+                }
+                NodeKind::Link { href, text } => {
+                    sync_attribute(el, "href", Some(href.as_str()));
+                    if el.text_content().as_deref() != Some(text) {
+                        el.set_text_content(Some(text));
+                    }
+                }
+                NodeKind::Media {
+                    src,
+                    alt,
+                    media_type,
+                } => {
+                    let tag = match media_type {
+                        MediaType::Audio => "audio",
+                        MediaType::Video => "video",
+                    };
+                    if el.tag_name().to_ascii_lowercase() != tag {
+                        return Err(wasm_bindgen::JsValue::from_str(
+                            "media type changed; full replace required",
+                        ));
+                    }
+                    sync_attribute(el, "src", Some(src.as_str()));
+                    sync_attribute(el, "aria-label", (!alt.is_empty()).then_some(alt.as_str()));
                 }
                 NodeKind::Portal { content, .. } => {
                     while let Some(child) = el.first_child() {
@@ -974,6 +1021,7 @@ fn reconcile_data_grid<Msg>(
     mounted_children: &mut Vec<MountedNode>,
     columns: &[String],
     rows: &[Vec<String>],
+    virtual_scroll: Option<VirtualScroll>,
 ) -> Result<(), wasm_bindgen::JsValue>
 where
     Msg: Clone + 'static,
@@ -1009,10 +1057,97 @@ where
         }
     }
 
-    if let Some(tbody) = table.query_selector("tbody").ok().flatten() {
-        reconcile_data_rows(document, dispatch, &tbody, mounted_children, rows)?;
+    let Some(tbody) = table.query_selector("tbody").ok().flatten() else {
+        return Ok(());
+    };
+    match virtual_scroll {
+        // A windowed grid keeps only the visible rows between spacers. Rebuild that window in
+        // place, as the windowed `List` path does. Appending to the old rows would keep every
+        // row the window no longer shows (B3).
+        Some(vs) => {
+            table.set_attribute(
+                "style",
+                &format!(
+                    "display:block;overflow-y:auto;height:{}px",
+                    vs.viewport_height
+                ),
+            )?;
+            for child in mounted_children.drain(..) {
+                child.unmount();
+            }
+            while let Some(child) = tbody.first_child() {
+                tbody.remove_child(&child)?;
+            }
+            let range = vs.visible_range(rows.len());
+            append_row_spacer(document, &tbody, columns.len(), range.top_spacer)?;
+            for row in rows.iter().take(range.end).skip(range.start) {
+                append_data_row(document, &tbody, row)?;
+            }
+            append_row_spacer(document, &tbody, columns.len(), range.bottom_spacer)?;
+            *mounted_children = dom_records(tbody.as_ref());
+        }
+        None => {
+            // The DOM still holds spacer rows from a windowed render. Positional row records
+            // cannot match them, so replace the grid instead of diffing it.
+            if tbody
+                .query_selector("tr[aria-hidden]")
+                .ok()
+                .flatten()
+                .is_some()
+            {
+                return Err(wasm_bindgen::JsValue::from_str(
+                    "grid changed from windowed to full; full replace required",
+                ));
+            }
+            let _ = table.remove_attribute("style");
+            reconcile_data_rows(document, dispatch, &tbody, mounted_children, rows)?;
+        }
     }
     Ok(())
+}
+
+/// Whether `select`'s `<option>` children already show `options` (value and label, in order).
+fn option_list_matches(select: &Element, options: &[(String, String)]) -> bool {
+    let children = select.children();
+    children.length() as usize == options.len()
+        && options.iter().enumerate().all(|(i, (value, label))| {
+            children.item(i as u32).is_some_and(|opt| {
+                opt.get_attribute("value").as_deref() == Some(value.as_str())
+                    && opt.text_content().as_deref() == Some(label.as_str())
+            })
+        })
+}
+
+/// Replaces `select`'s `<option>` children with `options`. The caller re-applies the value.
+fn rebuild_options(
+    document: &Document,
+    select: &Element,
+    options: &[(String, String)],
+) -> Result<(), wasm_bindgen::JsValue> {
+    select.set_inner_html("");
+    for (value, label) in options {
+        let opt = document.create_element("option")?;
+        opt.set_attribute("value", value)?;
+        opt.set_text_content(Some(label));
+        select.append_child(&opt)?;
+    }
+    Ok(())
+}
+
+/// Whether the radio group `group` already has one `<label>` per option, each holding a radio
+/// input with the option's value, all under `name`.
+fn radio_options_match(group: &Element, name: &str, options: &[(String, String)]) -> bool {
+    let items = group.children();
+    items.length() as usize == options.len()
+        && options.iter().enumerate().all(|(i, (value, _))| {
+            items
+                .item(i as u32)
+                .and_then(|item| item.query_selector("input").ok().flatten())
+                .is_some_and(|input| {
+                    input.get_attribute("value").as_deref() == Some(value.as_str())
+                        && input.get_attribute("name").as_deref() == Some(name)
+                })
+        })
 }
 
 fn reconcile_data_rows<Msg>(
